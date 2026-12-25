@@ -27,6 +27,84 @@ async function planOf(b) {
   return { b, p, s, asc: order.filter(n => n.a), steps: tree.map((n, i) => ({ n, points: costs[i], level: levelForPoints(costs[i]) })) };
 }
 
+/** Уровни этапов из их названий: «lvl 15-27», «53+», «Level 9» (билд к этому уровню), последний может быть просто «Endgame». null — этапы не про уровни, например варианты билда. */
+function stageRanges(b) {
+  const list = b.specs.map((s, i) => {
+    const title = s.getAttribute("title") || "", range = title.match(/(\d+)\s*[-–—]\s*(\d+)/), from = title.match(/(\d+)\s*\+/), to = title.match(/(?:lvl|level|lv|уровень|ур)\.?\s*(\d+)/i);
+    return { i, title, low: Number((range || from)?.[1]) || 0, high: range ? Number(range[2]) : from || !to ? 100 : Number(to[1]) };
+  });
+  // Без единого числа допустим только один этап: он последний.
+  if (list.length < 2 || list.filter(s => !s.low && s.high === 100).length > 1) return null;
+  list.sort((a, c) => a.high - c.high || (a.low || 101) - (c.low || 101));
+  if (list.some((s, i) => i && !s.low && s.high === list[i - 1].high && s.high < 100)) return null;
+  list.forEach((s, i) => { s.low = i ? s.low || list[i - 1].high + 1 : 1; });
+  if (list.some((s, i) => s.low > 100 || (i && s.low <= list[i - 1].low))) return null;
+  list.forEach((s, i) => { s.high = i + 1 < list.length ? list[i + 1].low - 1 : 100; });
+  return list;
+}
+
+/**
+ * Весь путь прокачки. Если у автора этапы по уровням, каждый уровень берёт свой: узлы, умения и вещи идут подряд,
+ * у каждого записано, с какого (level) и до какого уровня (until) он нужен. Иначе это план одного открытого этапа.
+ */
+async function roadmap(b) {
+  const ranges = stageRanges(b), xml = ranges && b.toXml(), stages = ranges || [{ i: b.specIndex, title: "", low: 1, high: 100 }];
+  const steps = [], asc = [], skills = [], items = [], nodes = new Map(), ascNodes = new Map(), gemsNow = new Map(), slotsNow = new Map();
+  for (const [at, stage] of stages.entries()) {
+    let copy = b;
+    if (ranges) { copy = new Build(xml); copy.pickStage(stage.i); }
+    const plan = stage.plan = await planOf(copy), { low, high } = stage, p = plan.p;
+    const kind = n => p.mode(n.id) + "|" + (plan.s.attrs.get(n.id) || "");
+    const add = (list, now, e) => { list.push(e); now.set(e.n.id, e); };
+    const close = (now, keep) => [...now].filter(([id]) => !keep.has(id)).map(([id, e]) => { e.until = low - 1; now.delete(id); return e; });
+    // Сначала то, что уже взято в прошлом этапе, затем новое: столько очков и нужно.
+    const tree = plan.steps.map(s => s.n), old = tree.filter(n => nodes.has(n.id)), fresh = tree.filter(n => !nodes.has(n.id));
+    stage.dropped = close(nodes, new Set(tree.map(n => n.id)));
+    const costs = nodeCosts([...old, ...fresh], p);
+    for (const n of old) if (nodes.get(n.id).kind !== kind(n)) Object.assign(nodes.get(n.id), { kind: kind(n), p, s: plan.s });
+    fresh.forEach((n, i) => add(steps, nodes, { n, p, s: plan.s, at, kind: kind(n), level: Math.min(high, Math.max(low, levelForPoints(costs[old.length + i]))), until: 100 }));
+    close(ascNodes, new Set(plan.asc.map(n => n.id)));
+    for (const n of plan.asc) if (!ascNodes.has(n.id)) add(asc, ascNodes, { n, p, s: plan.s, at, level: low, until: 100 });
+
+    const used = new Set();
+    for (const g of copy.groups) {
+      const list = kids(g, "Gem").map(gemOf).filter(Boolean), sup = list.filter(isSupport);
+      for (const gem of list.filter(x => !isSupport(x))) {
+        let key = gem.n;
+        while (used.has(key)) key += "'";
+        used.add(key);
+        let e = gemsNow.get(key);
+        if (!e) { e = { gem, level: gem.tier ? Math.max(low, gemNeeds(gem)) : low, until: 100, sup: new Map() }; skills.push(e); gemsNow.set(key, e); }
+        for (const [id, x] of e.sup) if (x.until === 100 && !sup.some(s => s.id === id)) x.until = low - 1;
+        for (const s of sup) { const x = e.sup.get(s.id); if (x) x.until = 100; else e.sup.set(s.id, { level: low, until: 100 }); }
+      }
+    }
+    for (const [key, e] of gemsNow) if (!used.has(key)) { e.until = low - 1; gemsNow.delete(key); }
+
+    const own = [...copy.slotNames(), ...[...plan.s.nodes].filter(id => p.nodes.get(id)?.k === "jewel" && p.shown.has(id))], worn = new Set();
+    for (const slot of new Set(own)) {
+      const el = copy.slotItem(slot), raw = el && Build.raw(el), item = raw && parseItem(raw, bases);
+      if (!item) continue;
+      worn.add(slot);
+      const name = item.name + "|" + item.base, was = slotsNow.get(slot);
+      if (was?.name === name) continue;
+      const e = { slot, name, raw, item, level: Math.max(low, baseOf(item)?.req.level || 1), until: 100 };
+      if (was) was.until = Math.max(was.level, e.level - 1);
+      items.push(e);
+      slotsNow.set(slot, e);
+    }
+    for (const [slot, e] of slotsNow) if (!worn.has(slot)) { e.until = Math.max(e.level, low - 1); slotsNow.delete(slot); }
+  }
+  // Умение, которое сменили раньше, чем его можно взять, не нужно.
+  return { staged: !!ranges, stages, steps, asc, skills: skills.filter(e => e.level <= e.until), items, cls: stages.at(-1).plan.s };
+}
+
+/** Что ещё предстоит взять на этом уровне и дальше. */
+function stepsAhead(road, level) {
+  const now = road.stages.findIndex(s => level <= s.high);
+  return road.steps.filter(s => s.at > now || (s.at === now && s.level >= level));
+}
+
 // ---------- планировщик внутри игры ----------
 
 const ATTR_TINT = { Strength: "200,103,110", Dexterity: "134,189,163", Intelligence: "162,207,251" };
@@ -34,30 +112,33 @@ const isBig = n => n.k === "notable" || n.k === "keystone" || n.k === "jewel";
 
 /** Собирает файл .build. Игра сама отмечает его узлы на своём дереве, у каждого указан уровень. Узлы ищем в нынешнем дереве: старых в игре уже нет. */
 async function writePlanner(b, name) {
-  const plan = await planOf(b), now = (await loadJson(`tree-${TREE_VERSIONS[0]}.json`)).nodes, text = s => s.replace(/[{}<>]/g, "");
-  const extra = n => { const a = plan.s.attrs.get(n.id), v = n.variants && plan.p.info(n); return a ? `\n<rgb(${ATTR_TINT[a]})>{${attrName(a)}}` : v ? "\n" + text(lang.name("node", v.name)) : ""; };
-  const passive = (n, i, note, from) => ({ id: now[n.id]?.sid, level_interval: [from, 100], ...(plan.p.mode(n.id) ? { weapon_set: plan.p.mode(n.id) } : {}), additional_text: `<b>{${T("Шаг {0}", i + 1)}} ${note}${extra(n)}` });
-  const all = [...plan.steps.map(({ n, level }, i) => passive(n, i, T("берите на {0} уровне", level), level)), ...plan.asc.map((n, i) => passive(n, i, T("вознесение"), 1))], passives = all.filter(e => e.id);
-  const usable = g => g && g.tier && !/\bMeta\b/.test(g.tags);
-  const skills = b.groups.flatMap(g => {
-    const list = kids(g, "Gem").map(gemOf).filter(Boolean), sup = list.filter(x => isSupport(x)).map(x => x.id);
-    return list.filter(x => !isSupport(x) && usable(x)).map(x => ({ id: x.id, level_interval: [gemNeeds(x), 100], ...(sup.length ? { support_skills: sup } : {}) }));
+  const road = await roadmap(b), now = (await loadJson(`tree-${TREE_VERSIONS[0]}.json`)).nodes, text = s => s.replace(/[{}<>]/g, "");
+  const extra = ({ n, p, s }) => { const a = s.attrs.get(n.id), v = n.variants && p.info(n); return a ? `\n<rgb(${ATTR_TINT[a]})>{${attrName(a)}}` : v ? "\n" + text(lang.name("node", v.name)) : ""; };
+  const all = new Map();
+  const passive = (e, i, note) => {
+    // Узел, который сбросили и взяли снова, остаётся одной записью.
+    const was = all.get(e.n.id), mode = e.kind ? Number(e.kind[0]) : 0;
+    if (was) { was.level_interval[1] = e.until; return; }
+    all.set(e.n.id, { id: now[e.n.id]?.sid, level_interval: [e.level, Math.max(e.level, e.until)], ...(mode ? { weapon_set: mode } : {}),
+      additional_text: `<b>{${T("Шаг {0}", i + 1)}} ${note}${e.until < 100 ? "\n" + T("нужен до {0} уровня", e.until) : ""}${extra(e)}` });
+  };
+  road.steps.forEach((e, i) => passive(e, i, T("берите на {0} уровне", e.level)));
+  road.asc.forEach((e, i) => passive(e, i, T("вознесение")));
+  const passives = [...all.values()].filter(e => e.id);
+  const skills = road.skills.filter(e => e.gem.tier && !/\bMeta\b/.test(e.gem.tags)).map(e => ({ id: e.gem.id, level_interval: [e.level, e.until],
+    ...(e.sup.size ? { support_skills: [...e.sup].filter(([, x]) => x.until >= e.level).map(([id, x]) => ({ id, level_interval: [Math.max(e.level, x.level), Math.min(e.until, x.until)] })) } : {}) }));
+  const places = new Map(Object.entries(PLANNER_SLOTS).filter(([id]) => !/^Charm\d$/.test(id)).flatMap(([id, names]) => names.map((slot, x) => [slot, [id, x]])));
+  const slots = road.items.filter(e => places.has(e.slot)).map(({ slot, item, level, until }) => {
+    const [id, x] = places.get(slot), mods = trStats(item.mods).map((m, i) => `${i + 1}. ${m}`).join("\n"), unique = isUnique(item);
+    return { inventory_id: id, ...(x ? { slot_x: x } : {}), level_interval: [level, until], ...(unique ? { unique_name: item.name } : {}),
+      additional_text: text((unique ? "" : lang.name("base", item.base || item.name) + "\n") + mods).slice(0, 1500) };
   });
-  const slots = [];
-  for (const [id, names] of Object.entries(PLANNER_SLOTS)) names.forEach((slot, x) => {
-    if (/^Charm\d$/.test(id)) return;
-    const el = b.slotItem(slot), item = el && parseItem(Build.raw(el), bases);
-    if (!item) return;
-    const mods = trStats(item.mods).map((m, i) => `${i + 1}. ${m}`).join("\n"), unique = isUnique(item);
-    slots.push({ inventory_id: id, ...(x ? { slot_x: x } : {}), level_interval: [Math.max(1, baseOf(item)?.req.level || 1), 100], ...(unique ? { unique_name: item.name } : {}),
-      additional_text: text((unique ? "" : lang.name("base", item.base || item.name) + "\n") + mods).slice(0, 1500) });
-  });
-  return { json: JSON.stringify({ name, author: "PoE2 Build Studio", ...(plan.s.asc ? { ascendancy: plan.s.asc.iid } : {}), passives, skills, inventory_slots: slots }), count: passives.length, lost: all.length - passives.length };
+  return { json: JSON.stringify({ name, author: "PoE2 Build Studio", ...(road.cls.asc ? { ascendancy: road.cls.asc.iid } : {}), passives, skills, inventory_slots: slots }), count: passives.length, lost: all.size - passives.length };
 }
 
 const sendToGame = guard(async (b, name) => {
-  // У каждого этапа своё дерево, поэтому в игре он отдельной строкой.
-  const stage = b.specs.length > 1 && b.spec.getAttribute("title");
+  // Этапы по уровням идут в игру одним билдом, остальные варианты — каждый своей строкой.
+  const stage = b.specs.length > 1 && !stageRanges(b) && b.spec.getAttribute("title");
   if (stage) name += ", " + stage;
   const { json, count, lost } = await writePlanner(b, name);
   if (!count) return toast(T("В билде нет узлов дерева."), true);
@@ -73,13 +154,21 @@ const sendToGame = guard(async (b, name) => {
 // ---------- окно с текущим шагом ----------
 
 const step = { on: localStorage.getItem("step") === "on", hero: localStorage.getItem("hero") || "", game: null, turn: 0 };
+const tellStep = (on = step.on) => host("step", { on: on ? "1" : "", level: helper.on ? "1" : "" });
+/** Персонаж, за которого играют: выбранный вручную, иначе тот, кто растёт последним. */
+const heroName = () => Object.hasOwn(step.game?.heroes || {}, step.hero) ? step.hero : step.game?.last || "";
+
+/** Записывает в билд новый уровень из журнала. Уровень, вписанный вручную, держится до следующего. */
+async function syncLevel(own) {
+  const hero = heroName(), level = step.game?.heroes[hero], key = `${own?.name}|${hero}|${level}`;
+  if (!own || !level || localStorage.getItem("hero-level") === key) return;
+  localStorage.setItem("hero-level", key);
+  if (own.b.myLevel !== level) await saveOwn(own, b => { b.myLevel = level; });
+}
 
 const onGame = guard(async game => {
   step.game = game;
-  if (!Object.hasOwn(game.heroes, step.hero)) step.hero = game.last || "";
-  const level = game.heroes[step.hero], own = await helperBuild();
-  // Уровень из журнала нужен и помощнику по дропу.
-  if (own && level && own.b.myLevel !== level) await saveOwn(own, b => { b.myLevel = level; });
+  await syncLevel(await helperBuild());
   await drawStep();
   if (!$("helper").hidden) drawHelper();
 });
@@ -91,53 +180,53 @@ async function saveOwn(own, change) {
 
 /** Карточка: к какому узлу идти, какие умения и вещи скоро откроются, что падает в этой локации. */
 async function stepCard(own, level, area) {
-  const plan = await planOf(own.b), lines = [], act = ACTS.findIndex(([, high]) => level <= high), points = level - 1 + questPoints(level);
+  const road = await roadmap(own.b), lines = [], act = ACTS.findIndex(([, high]) => level <= high);
   await loadWiki();
-  const name = n => lang.name("node", plan.p.info(n).name);
-  const ahead = plan.steps.filter(s => s.points >= points), goals = ahead.filter(s => isBig(s.n)).slice(0, 2);
+  const name = e => lang.name("node", e.p.info(e.n).name);
+  const start = road.stages.find(s => s.dropped.length && level >= s.low && level <= s.low + 1);
+  if (start) lines.push([T("Дерево меняется: сбросьте узлов {0}", start.dropped.length), "warn"]);
+  const ahead = stepsAhead(road, level), goals = ahead.filter(e => isBig(e.n)).slice(0, 2);
   const now = goals[0] || ahead[0];
   if (now) {
-    const left = now.points - points;
-    lines.push([left > 0 ? T("Идите к «{0}»: ещё очков {1}", name(now.n), left) : T("Берите «{0}»", name(now.n)), "gold"]);
-    for (const s of trStats(plan.p.info(now.n).stats).slice(0, 3)) lines.push([s.replace(/\n/g, ", "), "muted"]);
-    if (goals[1]) lines.push([T("Потом «{0}», {1} уровень", name(goals[1].n), goals[1].level), ""]);
+    const left = ahead.slice(0, ahead.indexOf(now) + 1).filter(e => e.level > level).length;
+    lines.push([left > 0 ? T("Идите к «{0}»: ещё очков {1}", name(now), left) : T("Берите «{0}»", name(now)), "gold"]);
+    for (const s of trStats(now.p.info(now.n).stats).slice(0, 3)) lines.push([s.replace(/\n/g, ", "), "muted"]);
+    if (goals[1]) lines.push([T("Потом «{0}», {1} уровень", name(goals[1]), goals[1].level), ""]);
   } else lines.push([T("Дерево билда собрано."), "good"]);
-  const gemsAhead = own.b.groups.flatMap(g => kids(g, "Gem").map(gemOf)).filter(g => g && !isSupport(g) && g.tier && gemNeeds(g) > level).sort((a, b) => gemNeeds(a) - gemNeeds(b));
-  if (gemsAhead[0]) lines.push([T("Умение «{0}» с {1} уровня", gemName(gemsAhead[0]), gemNeeds(gemsAhead[0])), "blue"]);
-  const items = own.b.slotNames().map(s => parseItem(Build.raw(own.b.slotItem(s)), bases)).filter(Boolean);
-  const wear = items.map(i => [i, baseOf(i)?.req.level || 0]).filter(([, l]) => l > level).sort((a, b) => a[1] - b[1])[0];
-  if (wear) lines.push([T("«{0}» можно надеть с {1} уровня", itemTitle(wear[0]), wear[1]), "blue"]);
+  const soon = list => list.filter(e => e.level > level).sort((a, b) => a.level - b.level)[0];
+  const skill = soon(road.skills.filter(e => e.gem.tier)), wear = soon(road.items);
+  if (skill) lines.push([T("Умение «{0}» с {1} уровня", gemName(skill.gem), skill.level), "blue"]);
+  if (wear) lines.push([T("«{0}» можно надеть с {1} уровня", itemTitle(wear.item), wear.level), "blue"]);
+  const items = road.items.map(e => e.item);
   const here = area && wiki.data.entries.find(e => e.s === "area" && e.n === area);
   const drops = here ? items.filter(i => isUnique(i) && dropPlaces(itemArticle(i)).includes(here.id)) : [];
-  if (drops.length) lines.push([T("Здесь падает: {0}", drops.map(itemTitle).join(", ")), "good"]);
+  if (drops.length) lines.push([T("Здесь падает: {0}", [...new Set(drops.map(itemTitle))].join(", ")), "good"]);
   return { verdict: act < 6 ? T("Уровень {0}, акт {1}", level, act + 1) : T("Уровень {0}", level), tone: "gold", title: own.name, rarity: "NORMAL", reason: "", lines, buttons: [] };
 }
 
 async function drawStep() {
   if (!step.on) return;
-  const turn = ++step.turn, own = await helperBuild(), level = step.game?.heroes[step.hero] || own?.b.myLevel;
+  const turn = ++step.turn, own = await helperBuild(), level = own?.b.myLevel;
   if (!own || !level) return;
   const card = await stepCard(own, level, step.game?.area);
   if (turn === step.turn) await host("step-card", { card: cardJson(card) });
 }
 
 const toggleStep = guard(async on => {
-  if (on) await host("step", { on: "1" }); else await host("step", { on: "" });
+  await tellStep(on);
   step.on = on;
   localStorage.setItem("step", on ? "on" : "off");
   if (on) await drawStep();
   if (!$("helper").hidden) drawHelper();
 });
 
-/** Раздел на экране помощника. */
-function stepPanel(own) {
+/** Чей уровень показывать: выбор нужен, только если в журнале несколько персонажей. */
+function heroPick() {
   const heroes = Object.entries(step.game?.heroes || {});
+  if (heroes.length < 2) return null;
   const pick = h("select", { "aria-label": T("Персонаж"), onchange: e => { step.hero = e.target.value; localStorage.setItem("hero", step.hero); onGame(step.game); } });
-  fill(pick, heroes.map(([n, l]) => [n, `${n}, ${T("ур. {0}", l)}`]), step.hero);
-  return [h("h2", {}, T("Прокачка в игре")),
-    h("div", { class: "row" }, h("button", { class: "primary", disabled: !own, onclick: () => sendToGame(own.b, own.name) }, T("Показать билд на дереве в игре")),
-      h("button", { disabled: !own, onclick: () => toggleStep(!step.on) }, step.on ? T("Убрать окно с шагом") : T("Окно с шагом поверх игры")), step.on && heroes.length > 1 ? pick : null),
-    h("p", { class: "hint" }, T("Окно показывает, к какому узлу идти, какие умения и вещи скоро откроются. Уровень и локацию программа читает из журнала игры Client.txt."))];
+  fill(pick, [["", T("Персонаж: определять самой")], ...heroes.map(([n, l]) => [n, `${n}, ${T("ур. {0}", l)}`])], Object.hasOwn(step.game.heroes, step.hero) ? step.hero : "");
+  return pick;
 }
 
 // ---------- условия боя ----------

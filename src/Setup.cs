@@ -13,7 +13,7 @@ using Microsoft.Win32;
 
 [assembly: AssemblyTitle("PoE2 Build Studio: установка")]
 [assembly: AssemblyProduct("PoE2 Build Studio")]
-[assembly: AssemblyVersion("1.1.0.0")]
+[assembly: AssemblyVersion("1.1.1.0")]
 
 /// <summary>
 /// Установщик и удаление в одном исходнике. Установщик несёт программу внутри себя (ресурс payload.zip),

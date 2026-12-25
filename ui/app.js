@@ -24,6 +24,8 @@ const host = (() => {
     wv.addEventListener("message", e => {
       if (e.data.files) return importFiles(e.data.files);
       if (e.data.drop) return onDrop(e.data.drop);
+      if (e.data.worn) return onWorn(e.data.worn);
+      if (e.data.nocopy) return onNoCopy();
       if (e.data.overlay) return cardAction(e.data.overlay);
       if (e.data.game) return onGame(e.data.game);
       if (e.data.step) return toggleStep(false);
@@ -776,8 +778,8 @@ guard(async () => {
   bases = new Map(b.map(x => [x.n, x]));
   uniques = u;
   await applyLanguage();
-  if (helper.on) await host("helper", { on: "1" });
-  if (step.on) await host("step", { on: "1" }).catch(e => { step.on = false; toast(e.message, true); });
+  if (helper.on) await tellHelper();
+  if (step.on || helper.on) await tellStep().catch(e => { step.on = false; toast(e.message, true); });
   // Новая версия программы: тихо отмечаем кнопку, ничего не скачивая.
   host("program").then(p => { if (p.newer) $("nav-update").classList.add("fresh"); }).catch(() => {});
 })();

@@ -410,20 +410,21 @@ const renderPlan = guard(async () => {
   if (wiki.code !== lang.code) box.replaceChildren(h("p", { class: "empty" }, T("Загружаю…")));
   await loadWiki();
   if (build !== opened || tab !== "plan") return;
-  const order = nodeOrder(), asc = order.filter(n => n.a), tree = order.filter(n => !n.a), need = shoppingList(), my = build.myLevel;
-  const costs = nodeCosts(tree, passives);
+  const road = await roadmap(build), my = build.myLevel;
+  if (build !== opened || tab !== "plan") return;
   const areas = wiki.data.entries.filter(e => e.s === "area" && !/город|town/.test(e.c)).map(e => [e, Number(e.c.match(/^\D+ (\d),/)?.[1]), Number(e.c.match(/(?:уровень|level) (\d+)/)?.[1])]);
-  let from = 0;
-  const node = n => { const info = passives.info(n), [sheet, i] = nodeSheet(info.icon ?? -1), el = h("div", { class: "chip" }, iconEl(sheet, i, 34), h("span", {}, lang.name("node", info.name)));
+  const node = ({ n, p }) => { const info = p.info(n), [sheet, i] = nodeSheet(info.icon ?? -1), el = h("div", { class: "chip" }, iconEl(sheet, i, 34), h("span", {}, lang.name("node", info.name)));
     el.onmouseenter = () => showItemTip(el, trStats(info.stats).map(t => h("div", { class: "tip-stat" }, t))); el.onmouseleave = hideItemTip; return el; };
-  const onTree = nodes => { showTab("tree"); $("find").value = ""; $("hits").textContent = T("Выделено узлов: {0}", nodes.length); treeView.found = new Set(nodes.map(n => n.id)); treeView.home(); treeView.draw(); };
-  const cards = ACTS.map(([low, high, quests], i) => {
-    let to = costs.findIndex(c => c > high - 1 + quests);
-    if (to < 0) to = tree.length;
-    const part = tree.slice(from, Math.max(from, to)), big = part.filter(n => n.k !== "small" && n.k !== "attr");
-    from = Math.max(from, to);
-    const skills = need.skills.filter(x => x.gem.tier && gemNeeds(x.gem) >= low && gemNeeds(x.gem) <= high).sort((a, b) => gemNeeds(a.gem) - gemNeeds(b.gem));
-    const items = need.items.filter(x => (x.level || 1) >= low && (x.level || 1) <= high).sort((a, b) => a.level - b.level);
+  const onTree = guard(async part => {
+    // Узлы акта показываем на дереве того этапа, к которому они относятся.
+    const stage = road.stages[part.at(-1).at];
+    if (road.staged && stage.i !== build.specIndex) { build.pickStage(stage.i); await stageChanged(build.spec); }
+    showTab("tree"); $("find").value = ""; $("hits").textContent = T("Выделено узлов: {0}", part.length); treeView.found = new Set(part.map(e => e.n.id)); treeView.home(); treeView.draw();
+  });
+  const cards = ACTS.map(([low, high], i) => {
+    const inAct = e => e.level >= low && e.level <= high, byLevel = (a, b) => a.level - b.level;
+    const part = road.steps.filter(inAct), big = part.filter(e => isBig(e.n)), skills = road.skills.filter(e => e.gem.tier && inAct(e)).sort(byLevel), items = road.items.filter(inAct).sort(byLevel);
+    const drops = road.stages.filter(s => s.dropped.length && s.low >= low && s.low <= high);
     const places = i < 6 ? areas.filter(([, act, level]) => act === i + 1 && level >= low - 1 && level <= high).sort((a, b) => a[2] - b[2]) : [];
     if (!part.length && !skills.length && !items.length && !places.length) return null;
     const now = my >= low && my <= high;
@@ -431,22 +432,23 @@ const renderPlan = guard(async () => {
       h("header", {}, h("h2", {}, i < 6 ? T("Акт {0}", i + 1) : T("Эндгейм")), h("span", { class: "muted" }, T("уровни {0}–{1}", low, high)), now ? h("b", {}, T("вы здесь")) : null, h("span", { class: "space" }),
         part.length ? h("button", { onclick: () => onTree(part) }, T("Показать на дереве: {0}", part.length)) : null),
       big.length ? [h("h3", {}, T("Узлы дерева, по порядку")), h("div", { class: "gem-list" }, big.map(node))] : part.length ? h("p", { class: "hint" }, T("Мелкие узлы по пути: {0}", part.length)) : null,
-      skills.length ? [h("h3", {}, T("Открываются умения")), h("div", { class: "gem-list" }, skills.map(x => h("div", { class: "chip" }, iconEl("gems", x.gem.i, 34), h("span", {}, gemName(x.gem), h("small", {}, T("с {0} уровня", gemNeeds(x.gem)))))))] : null,
-      items.length ? [h("h3", {}, T("Уже можно надеть")), h("div", { class: "gem-list" }, items.map(x => itemChip(Build.raw(build.item(build.slotRef(slotOfKey(x.key)).getAttribute("itemId"))))))] : null,
+      drops.map(s => { const names = s.dropped.filter(e => isBig(e.n)).map(e => lang.name("node", e.p.info(e.n).name)); return h("p", { class: "hint" }, T("На {0} уровне автор меняет дерево, сбросьте узлов: {1}.", s.low, s.dropped.length), names.length ? " " + T("Среди них: {0}.", names.join(", ")) : ""); }),
+      skills.length ? [h("h3", {}, T("Открываются умения")), h("div", { class: "gem-list" }, skills.map(x => h("div", { class: "chip" }, iconEl("gems", x.gem.i, 34), h("span", {}, gemName(x.gem), h("small", {}, T("с {0} уровня", x.level))))))] : null,
+      items.length ? [h("h3", {}, T("Уже можно надеть")), h("div", { class: "gem-list" }, items.map(x => itemChip(x.raw)))] : null,
       places.length ? [h("h3", {}, T("Локации")), h("p", { class: "route" }, places.flatMap(([e, , level], k) => [k ? " · " : "", wikiLink(e.id, e.n), h("small", {}, " " + level)]))] : null);
   });
-  const next = my ? tree.slice(Math.max(0, costs.findIndex(c => c > my - 1 + (ACTS.find(a => my <= a[1])?.[2] || 24) - 4))).filter(n => n.k !== "small" && n.k !== "attr").slice(0, 4) : [];
+  const next = my ? stepsAhead(road, my).filter(e => isBig(e.n)).slice(0, 4) : [];
   hideItemTip();
   box.replaceChildren(
-    stageTabs(build.itemSets, build.itemSet, guard(async id => { build.itemSet = id; await stageChanged(build.itemSet); renderPlan(); })) || "",
+    !road.staged && stageTabs(build.itemSets, build.itemSet, guard(async id => { build.itemSet = id; await stageChanged(build.itemSet); renderPlan(); })) || "",
     h("div", { class: "pane-head" }, h("label", { class: "inline" }, T("Мой уровень в игре") + " ", h("input", { type: "number", min: 1, max: 100, value: my || "", onchange: e => { build.myLevel = clampLevel(e.target.value); commit(true); renderPlan().then(() => box.querySelector(".act.now")?.scrollIntoView({ behavior: "smooth", block: "start" })); } })),
       h("button", { class: "primary", onclick: () => sendToGame(build, buildName) }, T("Показать билд на дереве в игре")),
       next.length ? [h("span", { class: "muted" }, T("Ближайшие цели:")), h("div", { class: "gem-list" }, next.map(node))] : null),
-    h("p", { class: "hint" }, T("План составлен программой: от начала дерева к ближайшим крупным узлам этого билда. Если у автора есть этапы для разных уровней, выберите нужный сверху.")),
+    h("p", { class: "hint" }, road.staged ? T("План собран из всех этапов билда: {0}. Порядок узлов внутри этапа составила программа.", road.stages.map(s => s.title).join(", "))
+      : T("План составлен программой: от начала дерева к ближайшим крупным узлам этого билда. Если у автора есть этапы для разных уровней, выберите нужный сверху.")),
     ...cards.filter(Boolean),
-    asc.length ? h("section", { class: "frame act" }, h("header", {}, h("h2", {}, T("Вознесение")), h("span", { class: "muted" }, T("по два очка за каждое испытание"))), h("div", { class: "gem-list" }, asc.filter(n => n.k !== "small").map(node))) : "");
+    road.asc.length ? h("section", { class: "frame act" }, h("header", {}, h("h2", {}, T("Вознесение")), h("span", { class: "muted" }, T("по два очка за каждое испытание"))), h("div", { class: "gem-list" }, road.asc.filter(e => e.n.k !== "small").map(node))) : "");
 });
-const slotOfKey = key => { const slot = key.split("|")[0]; return /^\d+$/.test(slot) ? Number(slot) : slot; };
 
 // ---------- обновление данных ----------
 

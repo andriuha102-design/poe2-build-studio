@@ -13,7 +13,7 @@ using Microsoft.Web.WebView2.WinForms;
 
 [assembly: AssemblyTitle("PoE2 Build Studio")]
 [assembly: AssemblyProduct("PoE2 Build Studio")]
-[assembly: AssemblyVersion("1.1.0.0")]
+[assembly: AssemblyVersion("1.1.1.0")]
 
 /// <summary>Язык сообщений программы, его выбирает интерфейс.</summary>
 static class Lang
@@ -61,8 +61,12 @@ sealed class MainForm : Form
     readonly BuildStore store;
     readonly Calculator calculator = new Calculator();
     ItemWatcher watcher;
+    Gamepad pad;
+    readonly System.Windows.Forms.Timer answer = new System.Windows.Forms.Timer { Interval = 1200 };
+    bool wear;
     OverlayForm overlay, stepCard;
     GameLog log;
+    bool steps;
     readonly string gameFolder, logFile;
     readonly JavaScriptSerializer json = new JavaScriptSerializer { MaxJsonLength = 64 * 1024 * 1024 };
 
@@ -84,10 +88,14 @@ sealed class MainForm : Form
         web.DefaultBackgroundColor = BackColor;
         Controls.Add(web);
         Load += async delegate { await Start(); };
+        // Нажали оба стика, а игра ничего не скопировала: об этом надо сказать.
+        answer.Tick += delegate { answer.Stop(); wear = false; Post("nocopy", true); };
         FormClosed += delegate
         {
             calculator.Dispose();
             if (watcher != null) watcher.Dispose();
+            if (pad != null) pad.Dispose();
+            answer.Dispose();
             if (overlay != null) overlay.Dispose();
             if (log != null) log.Dispose();
             if (stepCard != null) stepCard.Dispose();
@@ -154,12 +162,29 @@ sealed class MainForm : Form
     }
 
     /// <summary>Помощник по дропу: пока он выключен, буфер обмена никто не слушает.</summary>
-    void Watch(bool on)
+    void Watch(bool on, bool sticks)
     {
+        if (pad != null) pad.Dispose();
+        pad = null;
+        // Левый стик оценивает вещь, оба вместе записывают её как надетую.
+        if (on && sticks) pad = new Gamepad(delegate(int stick)
+        {
+            answer.Stop();
+            wear = Gamepad.Copy() && stick == Gamepad.Both;
+            if (watcher != null) watcher.Again();
+            if (wear) answer.Start();
+        });
+        answer.Stop();
+        wear = false;
         if (watcher == null)
         {
             if (!on) return;
-            watcher = new ItemWatcher(delegate(string text) { Post("drop", text); });
+            watcher = new ItemWatcher(delegate(string text)
+            {
+                answer.Stop();
+                Post(wear ? "worn" : "drop", text);
+                wear = false;
+            });
         }
         watcher.On = on;
         if (!on && overlay != null) overlay.Hide();
@@ -171,17 +196,17 @@ sealed class MainForm : Form
         overlay.Show(card, brief);
     }
 
-    /// <summary>Окно с шагом прокачки: включает чтение журнала игры.</summary>
-    void Step(bool on)
+    /// <summary>Журнал игры читается, пока включён помощник (ради уровня) или окно с шагом прокачки.</summary>
+    void Step(bool on, bool level)
     {
         if (log != null) log.Dispose();
         log = null;
-        if (!on)
-        {
-            if (stepCard != null) stepCard.Close(true);
-            return;
-        }
+        steps = on;
+        if (!on && stepCard != null) stepCard.Close(true);
+        if (!on && !level) return;
         string file = logFile ?? Game.Log();
+        // Помощник обойдётся и без журнала: уровень можно вписать самому.
+        if (!on && (file == null || !File.Exists(file))) return;
         if (file == null || !File.Exists(file)) throw new InvalidOperationException(Lang.T("Не найден журнал игры Client.txt. Проверьте, что Path of Exile 2 установлена на этом компьютере.", "The game log Client.txt was not found. Check that Path of Exile 2 is installed on this computer."));
         log = new GameLog(file, delegate(Dictionary<string, object> news) { Post("game", news); });
         log.Start();
@@ -189,7 +214,7 @@ sealed class MainForm : Form
 
     void ShowStep(string card)
     {
-        if (log == null) return;
+        if (!steps) return;
         if (stepCard == null) stepCard = new OverlayForm(store.Folder, true, delegate(string button) { Post("step", button); });
         stepCard.Show(card, false);
     }
@@ -239,11 +264,13 @@ sealed class MainForm : Form
                 Updater.Start();
                 BeginInvoke((Action)Close);
                 return true;
-            case "helper": Watch(arg("on") != ""); return true;
+            case "helper": Watch(arg("on") != "", arg("pad") != ""); return true;
             case "overlay": ShowCard(arg("card"), arg("brief") != ""); return true;
-            case "step": Step(arg("on") != ""); return true;
+            case "step": Step(arg("on") != "", arg("level") != ""); return true;
             case "step-card": ShowStep(arg("card")); return true;
-            case "planner": return Game.SavePlan(gameFolder, arg("name"), arg("text"));
+            case "planner": return Game.Save(gameFolder, "BuildPlanner", arg("name"), ".build", arg("text"));
+            case "filter": return Game.Save(gameFolder, "", arg("name"), ".filter", arg("text"));
+            case "filter-names": return await Task.Run(() => TradeSite.Items());
             case "program": return await Task.Run(() => ProgramUpdate.Check());
             case "program-update":
                 string setup = await Task.Run(() => ProgramUpdate.Download());

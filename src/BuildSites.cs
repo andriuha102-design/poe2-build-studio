@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Net;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -31,19 +32,36 @@ static class TradeSite
     {
         try
         {
-            ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
-            HttpWebRequest request = (HttpWebRequest)WebRequest.Create("https://www.pathofexile.com/api/trade2/data/leagues");
-            request.UserAgent = "PoE2BuildStudio/1.0";
-            request.Timeout = 8000;
-            using (WebResponse response = request.GetResponse())
-            using (StreamReader reader = new StreamReader(response.GetResponseStream(), Encoding.UTF8))
-            {
-                // Первой в списке идёт текущая лига.
-                Match m = Regex.Match(reader.ReadToEnd(), "\\{\"id\":\"([^\"\\\\]{1,60})\",\"realm\":\"poe2\"");
-                return m.Success ? m.Groups[1].Value : null;
-            }
+            // Первой в списке идёт текущая лига.
+            Match m = Regex.Match(Get("leagues"), "\\{\"id\":\"([^\"\\\\]{1,60})\",\"realm\":\"poe2\"");
+            return m.Success ? m.Groups[1].Value : null;
         }
         catch (WebException) { return null; }
+    }
+
+    static string[] items;
+
+    /// <summary>Все предметы нынешней версии игры. Имени, которого здесь нет, фильтр добычи не переживёт.</summary>
+    public static string[] Items()
+    {
+        if (items != null) return items;
+        string text = "";
+        try { text = Get("items"); }
+        catch (WebException) { }
+        catch (IOException) { }
+        string[] list = Regex.Matches(text, "\"type\":(\"(?:[^\"\\\\]|\\\\.)*\")").Cast<Match>().Select(m => new JavaScriptSerializer().Deserialize<string>(m.Groups[1].Value)).Where(n => !n.Contains("\"")).Distinct().ToArray();
+        if (list.Length < 500) throw new InvalidOperationException(Lang.T("Не удалось получить список предметов с pathofexile.com. Проверьте интернет и повторите.", "Could not get the item list from pathofexile.com. Check your connection and try again."));
+        return items = list;
+    }
+
+    static string Get(string what)
+    {
+        ServicePointManager.SecurityProtocol |= SecurityProtocolType.Tls12;
+        HttpWebRequest request = (HttpWebRequest)WebRequest.Create("https://www.pathofexile.com/api/trade2/data/" + what);
+        request.UserAgent = "PoE2BuildStudio/1.0";
+        request.Timeout = 8000;
+        using (WebResponse response = request.GetResponse())
+        using (StreamReader reader = new StreamReader(response.GetResponseStream(), Encoding.UTF8)) return reader.ReadToEnd();
     }
 }
 

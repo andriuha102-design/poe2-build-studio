@@ -1,14 +1,16 @@
 "use strict";
 // Помощник по дропу. Игра по Ctrl+C кладёт описание вещи в буфер обмена, программа читает его
-// и отвечает: надеть, продать, распылить или не брать. Сама она клавиш в игре не нажимает.
+// и отвечает: надеть, продать, распылить или не брать. С геймпада Ctrl+C отправляет программа: одно на нажатие стика.
 
-const helper = { on: localStorage.getItem("helper") === "on", name: localStorage.getItem("helper-build") || "", tiers: null, back: null, turn: 0, last: null, log: [], base: null };
+const helper = { pad: localStorage.getItem("helper-pad") !== "off", on: localStorage.getItem("helper") === "on", name: localStorage.getItem("helper-build") || "", tiers: null, back: null, turn: 0, last: null, log: [], base: null, shown: null, hot: "" };
 
 // ---------- описание вещи из игры ----------
 
 const GAME_RARITY = [[/^(Обычн|Normal)/, "NORMAL"], [/^(Волшебн|Magic)/, "MAGIC"], [/^(Редк|Rare)/, "RARE"], [/^(Уникальн|Unique)/, "UNIQUE"]];
 const GAME_FLAGS = { "Осквернено": "Corrupted", "Дважды осквернено": "Corrupted", "Отражено": "Mirrored", Corrupted: "Corrupted", Mirrored: "Mirrored" };
 const GAME_SUFFIX = / \((implicit|rune|enchant|crafted|fractured|desecrated|augmented)\)$/;
+/** Пояснения игры в описании вещи: это не свойства. */
+const GAME_NOTES = /^(Можно использовать только|Can only be equipped|Щ[её]лкните|Нажмите|Right click|Поместите|Place into|Shift)/i;
 const isGameItem = text => /^(Класс предмета|Item Class): /.test(text.trim());
 
 /** Обратный словарь: русская строка с # вместо чисел → английская и порядок чисел. */
@@ -65,6 +67,9 @@ function fromGame(text) {
   }
   found.name = found.rarity === "UNIQUE" ? helper.names.unique.get(found.title.toLowerCase()) || (uniques.some(u => u.n === found.title) ? found.title : "") : "";
   const props = [], implicits = [], mods = [];
+  // Игра не помечает собственное свойство основы, узнаём его по данным: первое такое и есть оно.
+  const native = (bases.get(found.base)?.i || []).map(l => l.replace(/\([^)]*\)/g, "#").replace(NUMBER, "#").toLowerCase());
+  const isNative = en => { const at = native.indexOf(en.replace(NUMBER, "#").toLowerCase()); return at >= 0 && native.splice(at, 1).length > 0; };
   for (const block of blocks) for (let i = 0; i < block.length; i++) {
     const line = block[i];
     let m;
@@ -83,10 +88,10 @@ function fromGame(text) {
       if (!en) continue;
       done = true;
       i += n - 1;
-      if (/^(implicit|rune|enchant)$/.test(mark) || en.startsWith("Grants Skill")) implicits.push(...en.split("\n"));
+      if (/^(implicit|rune|enchant)$/.test(mark) || en.startsWith("Grants Skill") || isNative(en)) implicits.push(...en.split("\n"));
       else { mods.push(...en.split("\n")); found.mods.push(en); }
     }
-    if (!done && !/^[^:]{2,40}: /.test(line)) found.unknown.push(line);
+    if (!done && !/^[^:]{2,40}: /.test(line) && !GAME_NOTES.test(line)) found.unknown.push(line);
   }
   if (!found.base && !found.name) return found;
   const rarity = found.rarity || "NORMAL", lines = ["Rarity: " + rarity];
@@ -165,14 +170,18 @@ async function wearChange(name, b, slot, raw) {
 
 const percent = v => (v > 0 ? "+" : v < 0 ? "−" : "") + Math.abs(Math.round(v * 100)) + "%";
 
+/** Одна и та же вещь. Число собственных свойств раньше записывалось иначе, его не сравниваем. */
+const sameItem = (a, b) => (a || "").replace(/^Implicits: \d+$/m, "") === (b || "").replace(/^Implicits: \d+$/m, "");
+
 /** Главное: разбирает вещь и собирает карточку с советом. */
 async function judge(text) {
   const [item, own] = [fromGame(text), await helperBuild()];
   helper.tiers ||= await loadJson("tiers.json");
   if (!item) return null;
-  const title = item.name ? lang.name("unique", item.name) : item.title, lines = [], buttons = [];
+  const title = item.name ? lang.name("unique", item.name) : item.title, lines = [], buttons = [], bars = [], place = { slot: "" };
   const say = (text, tone = "") => lines.push([text, tone]);
-  const card = (kind, reason) => ({ kind, tone: VERDICTS[kind][1], verdict: T(VERDICTS[kind][0]), title, rarity: item.rarity || "NORMAL", reason, lines, buttons, item });
+  const card = (kind, reason) => ({ kind, tone: VERDICTS[kind][1], verdict: T(VERDICTS[kind][0]), title, rarity: item.rarity || "NORMAL", reason, lines, buttons, bars, slot: place.slot, item });
+  const gain = (name, v, text) => { say(text, v > 0 ? "good" : "bad"); bars.push({ name, v, line: lines.at(-1) }); };
   const base = bases.get(item.base);
   if (!base) {
     const rune = own && Object.entries(lang.words.rune).find(([en, ru]) => en === item.title || ru === item.title)?.[0];
@@ -186,6 +195,11 @@ async function judge(text) {
     return card("keep", T("Эта вещь есть в билде «{0}».", own.name));
   }
   if (item.unid) return card("later", item.rarity === "UNIQUE" ? T("Уникальная вещь: опознайте и проверьте цену.") : T("Свойства скрыты. Прочтите свиток мудрости и скопируйте ещё раз."));
+
+  if (own && [...own.b.worn.values()].some(r => sameItem(r, item.raw))) {
+    buttons.push(["trade", T("Торг")]);
+    return card("keep", T("Эта вещь записана как надетая на вас."));
+  }
 
   // Выгода для персонажа.
   let wear = null;
@@ -202,12 +216,13 @@ async function judge(text) {
       const score = r => Math.max(-1, Math.min(2, r.dps)) + Math.max(-1, Math.min(2, r.ehp)), r = list.sort((a, b) => score(b) - score(a))[0];
       const known = own.b.worn.has(r.slot), where = T(SLOTS.find(s => s[0] === r.slot)[1]);
       const parts = [["DPS", "Урон"], ["TotalEHP", "Запас прочности"]].map(([k, n]) => [n, k === "DPS" ? r.dps : r.ehp]).filter(([, v]) => Math.abs(v) >= .005);
-      if (known) say(T("Вместо надетого, {0}:", where.toLowerCase()), "muted");
+      if (known) say(T("Сравниваю с записанным на вас: «{0}», {1}.", itemTitle(parseItem(own.b.worn.get(r.slot), bases)), where.toLowerCase()), "muted");
       else say(T("{0}: не записано, что на вас. Сравниваю с вещью из билда.", where), "warn");
-      for (const [n, v] of parts) say(`${T(n)} ${percent(v)}`, v > 0 ? "good" : "bad");
+      for (const [n, v] of parts) gain(T(n), Math.round(v * 100), `${T(n)} ${percent(v)}`);
+      place.slot = r.slot;
       for (const [k, n] of [["FireResist", "Сопротивление огню"], ["ColdResist", "Сопротивление холоду"], ["LightningResist", "Сопротивление молнии"], ["ChaosResist", "Сопротивление хаосу"]]) {
         const d = Math.round((r.now[k] || 0) - (r.was[k] || 0));
-        if (d) say(`${T(n)} ${d > 0 ? "+" : "−"}${Math.abs(d)}%`, d > 0 ? "good" : "bad");
+        if (d) gain(T(n), d, `${T(n)} ${d > 0 ? "+" : "−"}${Math.abs(d)}%`);
       }
       if (!parts.length) say(T("Урон и запас прочности не меняются."), "muted");
       wear = { better: score(r) >= .02 && r.dps > -.05 && r.ehp > -.05, mixed: score(r) >= .02, known, slot: r.slot };
@@ -230,7 +245,7 @@ async function judge(text) {
   const scrap = item.quality || item.sockets;
   if (item.rarity !== "NORMAL") buttons.push(["trade", T("Торг")]);
 
-  if (wear?.better && (wear.known || wear.text)) return card(late ? "keep" : "wear", late || wear.text || T("Для билда «{0}» это лучше надетого.", own.name));
+  if (wear?.better && (wear.known || wear.text)) return card(late ? "keep" : "wear", late || wear.text || T("Для билда «{0}» это лучше вещи, записанной на вас.", own.name));
   if (item.rarity === "UNIQUE") return card("price", T("Уникальная вещь не из билда. Дешёвую можно распылить: будут осколки удачи."));
   if (worth >= 3) return card("sell", T("Много сильных свойств. Посмотрите цены похожих вещей."));
   if (wear?.better) return card("maybe", T("Лучше вещи из билда. Запишите, что на вас надето, и сравнение станет точным."));
@@ -259,10 +274,29 @@ const onDrop = guard(async (text, test) => {
   try { card = await judge(text); } catch (e) { card = { kind: "other", verdict: T("Не получилось оценить"), tone: "bad", title: "", rarity: "NORMAL", reason: e.message, lines: [], buttons: [] }; }
   if (turn !== helper.turn || !card) return;
   helper.last = card;
+  helper.shown = null;
+  helper.hot = "";
   helper.log = [card, ...helper.log].slice(0, 12);
   await show(card);
   if (!$("helper").hidden) drawHelper();
 });
+
+/** Оба стика вместе: записать её как надетую, без щелчка по карточке. */
+const onWorn = guard(async text => {
+  if (!isGameItem(text)) return onNoCopy();
+  await saving;
+  reverseStats();
+  const item = fromGame(text), own = await helperBuild(), base = item && bases.get(item.base);
+  const note = reason => host("overlay", { card: cardJson({ verdict: T("Не записано"), tone: "warn", title: item?.title || "", rarity: item?.rarity || "NORMAL", reason, lines: [], buttons: [] }) });
+  helper.turn++;
+  if (!own) return note(T("Выберите билд в помощнике, тогда сравню с вашими вещами."));
+  if (!base || !slotsFor(base, own.b.worn).length) return note(T("Такую вещь на персонажа не надеть."));
+  await cardAction("worn", { item, title: item.name ? lang.name("unique", item.name) : item.title, rarity: item.rarity || "NORMAL" });
+});
+
+const onNoCopy = () => host("overlay", { card: cardJson({ verdict: T("Игра не отдала вещь"), tone: "warn", title: "", rarity: "NORMAL", reason: T("Выберите вещь в своём инвентаре. При открытом тайнике или торговце игра с геймпадом не копирует вещи."), lines: [], buttons: [] }) });
+
+const tellHelper = () => host("helper", { on: helper.on ? "1" : "", pad: helper.pad ? "1" : "" });
 
 /** Кнопка на карточке: записать вещь как надетую или открыть торговлю. */
 const cardAction = guard(async (id, card = helper.last) => {
@@ -274,10 +308,12 @@ const cardAction = guard(async (id, card = helper.last) => {
   if (!own) return;
   const base = bases.get(item.base), worn = own.b.worn, slots = slotsFor(base, worn);
   // Занятые слоты перезаписываем, только когда свободных нет: тогда по очереди.
-  const slot = slots.find(s => worn.get(s) === item.raw) || slots.find(s => !worn.has(s)) || (slots.length > 1 ? slots[helper.next = ((helper.next ?? -1) + 1) % slots.length] : slots[0]);
+  const slot = slots.find(s => sameItem(worn.get(s), item.raw)) || slots.find(s => !worn.has(s)) || (slots.length > 1 ? slots[helper.next = ((helper.next ?? -1) + 1) % slots.length] : slots[0]);
   if (!slot) return;
+  const was = worn.get(slot), old = was && !sameItem(was, item.raw) && parseItem(was, bases);
   await setWorn(own, slot, item.raw);
-  const done = { verdict: T("Записано"), tone: "good", title: card.title, rarity: card.rarity, reason: T(SLOTS.find(s => s[0] === slot)[1]), lines: [], buttons: [] };
+  helper.hot = slot;
+  const done = { verdict: T("Записано"), tone: "good", title: card.title, rarity: card.rarity, reason: T(SLOTS.find(s => s[0] === slot)[1]), lines: old ? [[T("Вместо «{0}»", itemTitle(old)), "muted"]] : [], buttons: [] };
   await host("overlay", { card: cardJson(done), brief: "1" });
   if (!$("helper").hidden) drawHelper();
 });
@@ -295,36 +331,96 @@ const openHelper = guard(async () => {
   await drawHelper();
 });
 
+const SIGN = v => (v > 0 ? "+" : "−") + Math.abs(v) + "%";
+const toggleHelper = guard(async () => {
+  helper.on = !helper.on;
+  localStorage.setItem("helper", helper.on ? "on" : "off");
+  await tellHelper();
+  await tellStep();
+  drawHelper();
+});
+const helperTile = (title, note, props) => h("button", props, h("span", {}, title, h("small", {}, note)));
+
 async function drawHelper() {
   const names = (await host("list")).map(b => b.name);
   if (!names.includes(helper.name)) helper.name = build ? buildName : names[0] || "";
-  const own = await helperBuild(), worn = own?.b.worn || new Map();
-  const pick = h("select", { "aria-label": T("Билд"), onchange: e => { helper.name = e.target.value; localStorage.setItem("helper-build", helper.name); drawHelper(); drawStep(); } });
+  const own = await helperBuild(), worn = own?.b.worn || new Map(), shown = helper.shown || helper.log[0];
+  const pick = h("select", { class: "helper-build", "aria-label": T("Для кого собираем"), onchange: e => { helper.name = e.target.value; localStorage.setItem("helper-build", helper.name); if (step.game) onGame(step.game); else { drawHelper(); drawStep(); } } });
   fill(pick, names.map(n => [n, n]), helper.name);
   const level = h("input", { type: "number", min: 1, max: 100, value: own?.b.myLevel || "", onchange: guard(async e => { const v = clampLevel(e.target.value); await saveOwn(own, b => { b.myLevel = v; }); drawStep(); }) });
-  const toggle = h("button", { class: helper.on ? "" : "primary", onclick: guard(async () => { helper.on = !helper.on; localStorage.setItem("helper", helper.on ? "on" : "off"); await host("helper", { on: helper.on ? "1" : "" }); drawHelper(); }) }, helper.on ? T("Выключить") : T("Включить помощника"));
-  const paste = h("textarea", { rows: 4, spellcheck: false, "aria-label": T("Описание вещи"), placeholder: T("Или вставьте сюда вещь, скопированную в игре") });
-  const row = ([slot, title]) => {
-    const raw = worn.get(slot), item = raw && parseItem(raw, bases);
-    return h("div", { class: "versus-row worn" }, h("small", {}, T(title)), itemChip(raw || ""), item ? h("button", { class: "quiet", onclick: guard(async () => { await setWorn(own, slot, ""); drawHelper(); }) }, T("Убрать")) : h("span"));
-  };
+  const hot = helper.hot || shown?.slot, stick = (letter, text) => h("span", { class: "stick" }, h("i", {}, letter), text);
   hideItemTip();
-  $("helper-body").replaceChildren(
-    h("div", { class: "advice-box helper-state" }, h("div", {}, h("b", {}, helper.on ? T("Помощник включён") : T("Помощник выключен")),
-      h("p", {}, T("Наведите в игре курсор на вещь и нажмите Ctrl+C. Рядом появится карточка с советом: надеть, продать или распылить."))), toggle),
+  $("helper-body").replaceChildren(...[
+    h("header", {}, h("h1", {}, T("Помощник")), names.length ? pick : null, own ? h("label", { class: "inline", title: T("Мой уровень в игре") }, T("Уровень") + " ", level, own.b.myLevel && step.game?.heroes[heroName()] === own.b.myLevel ? h("small", { class: "from-game" }, T("из игры")) : null) : null, h("span", { class: "space" }),
+      h("button", { class: "quiet", onclick: helperSettings }, T("Настройки")),
+      h("button", { class: "power", role: "switch", "aria-checked": String(helper.on), onclick: toggleHelper }, helper.on ? T("Помощник включён") : T("Помощник выключен"), h("i", { class: "sw" }))),
     h("div", { class: "helper-cols" },
-      h("section", {}, h("h2", {}, T("Для кого собираем")), names.length ? h("div", { class: "row" }, pick, h("label", { class: "inline" }, T("Мой уровень в игре") + " ", level)) : h("p", { class: "empty" }, T("Сначала импортируйте или создайте билд.")),
-        ...stepPanel(own),
-        h("h2", {}, T("Что на вас надето")), h("p", { class: "hint" }, T("Один раз скопируйте в игре каждую надетую вещь и нажмите на карточке «Это надето». Тогда советы будут для вашего персонажа.")),
-        own ? h("div", {}, SLOTS.filter(([s]) => !s.endsWith("Swap")).map(row)) : null),
-      h("section", {}, h("h2", {}, T("Последние вещи")),
-        ...(helper.log.length ? helper.log.map(cardView) : [h("p", { class: "hint" }, T("Здесь появятся вещи, которые вы проверите."))]),
-        h("h2", {}, T("Проверить без игры")), paste, h("div", { class: "actions" }, h("button", { onclick: () => onDrop(paste.value, true) }, T("Оценить"))),
-        h("p", { class: "hint" }, T("В скобках сила свойства: 8/8 значит лучшая ступень из восьми.")), h("p", { class: "hint" }, T("Цену помощник не знает: он смотрит, насколько сильны свойства вещи. Игра должна быть в режиме окна без рамки, иначе карточку не видно. Программа читает буфер обмена, только когда вы нажали Ctrl+C в игре, и ничего в игре не нажимает.")))));
+      h("section", { class: "frame worn" }, h("h2", {}, T("Что на вас надето")),
+        own ? h("div", { class: "doll" }, SLOTS.filter(([s]) => !s.endsWith("Swap")).map(s => wornCell(own, worn, s, hot))) : h("p", { class: "empty" }, T("Сначала импортируйте или создайте билд.")),
+        h("div", { class: "keys" }, helper.pad ? [stick("L", T("Проверить вещь")), stick("L+R", T("Записать как надетую"))] : null, h("span", { class: "muted" }, helper.pad ? T("или Ctrl+C") : T("Наведите в игре курсор на вещь и нажмите Ctrl+C.")))),
+      h("div", { class: "helper-side" },
+        shown ? shownCard(shown) : h("section", { class: "frame last none" }, h("h2", {}, T("Здесь будет совет")),
+          h("p", {}, helper.on ? T("Выберите в игре вещь и проверьте её. Помощник скажет: надеть, продать или распылить.") : T("Включите помощника, затем проверьте вещь в игре.")),
+          worn.size ? null : h("p", { class: "muted" }, T("Сначала запишите надетые вещи: тогда советы будут для вашего персонажа."))),
+        h("section", { class: "past" }, h("div", { class: "row" }, h("h2", {}, T("До этого")), h("span", { class: "space" }), h("button", { class: "quiet", onclick: pasteBox }, T("Проверить без игры"))),
+          helper.log.length > 1 ? helper.log.filter(c => c !== shown).slice(0, 11).map(pastRow) : h("p", { class: "hint" }, T("Здесь появятся вещи, которые вы проверите."))),
+        h("section", { class: "helper-tiles" },
+          helperTile(T("Билд на дереве"), T("отправить в игру"), { disabled: !own, onclick: () => sendToGame(own.b, own.name) }),
+          helperTile(T("Фильтр добычи"), T("подсветить добычу"), { disabled: !own, onclick: () => filterBox(own) }),
+          helperTile(T("Окно с шагом"), step.on ? T("показано в игре") : T("что качать дальше"), { disabled: !own, "aria-pressed": String(step.on), onclick: () => toggleStep(!step.on) })))),
+  ]);
 }
 
-function cardView(card) {
-  return h("div", { class: "drop tone-" + card.tone }, h("div", { class: "drop-head" }, h("b", {}, card.verdict), h("span", { class: "item-name " + card.rarity }, card.title)),
-    card.reason ? h("p", {}, card.reason) : null, card.lines.map(([text, tone]) => h("div", { class: "drop-line t-" + (tone || "plain") }, text)),
-    card.buttons.length ? h("div", { class: "row" }, card.buttons.map(([id, text]) => h("button", { class: "quiet", onclick: () => cardAction(id, card) }, text))) : null);
+/** Место на персонаже: записанная вещь или силуэт. */
+function wornCell(own, worn, [slot, title, types, sub, place], hot) {
+  const raw = worn.get(slot), item = raw && parseItem(raw, bases), at = item ? artOf(item) : emptyArt(types, sub);
+  const about = item ? itemBody(item) : [h("div", {}, T("Пусто"))], [x, y, w, ht] = place;
+  const cell = h("div", { class: `cell ${item ? "r-" + item.rarity : "vacant"}${slot === hot ? " hot" : ""}` },
+    h("button", { class: "cell-open", "aria-label": `${T(title)}: ${item ? itemTitle(item) : T("Пусто")}`, onclick: guard(async () => {
+      hideItemTip();
+      if (!item) return toast(helper.pad ? T("Выберите в игре надетую вещь и нажмите оба стика вместе.") : T("Скопируйте в игре надетую вещь и нажмите на карточке «Это надето»."));
+      const drop = await dialog(close => [h("p", { class: "muted" }, T(title)), h("div", {}, itemBody(item)), h("div", { class: "actions" }, h("button", { onclick: () => close(true) }, T("Убрать")), h("button", { class: "primary", onclick: () => close(false) }, T("Закрыть")))]);
+      if (drop) { await setWorn(own, slot, ""); drawHelper(); }
+    }) }, at >= 0 ? bigArt(at) : item ? h("span", { class: "cell-name" }, itemTitle(item)) : null));
+  for (const [k, v] of Object.entries({ "--x": x, "--y": y, "--w": w * 64, "--h": ht * 64 })) cell.style.setProperty(k, v);
+  cell.onmouseenter = cell.onfocusin = () => showItemTip(cell, [h("div", { class: "where" }, T(title)), about]);
+  cell.onmouseleave = cell.onfocusout = hideItemTip;
+  return cell;
 }
+
+/** Номер картинки проверенной вещи. */
+const cardArt = ({ item }) => item ? (item.name ? uniques.find(u => u.n === item.name)?.p : undefined) ?? bases.get(item.base)?.p : undefined;
+
+/** Совет крупно: картинка, ответ, полоски выгоды и остальные строки. */
+function shownCard(card) {
+  const at = cardArt(card), bars = card.bars || [], rest = card.lines.filter(l => !bars.some(b => b.line === l));
+  return h("section", { class: `frame last tone-${card.tone}${at >= 0 ? "" : " plain"}` }, at >= 0 ? h("div", { class: "big r-" + card.rarity }, bigArt(at)) : null,
+    h("div", {}, h("div", { class: "verdict" }, card.verdict), h("p", { class: "last-name " + card.rarity }, card.title), card.reason ? h("p", { class: "muted" }, card.reason) : null,
+      bars.length ? h("div", { class: "gains" }, bars.map(({ name, v }) => { const bar = h("i"); bar.style.width = Math.min(100, Math.abs(v) * 2.5) + "%"; return [h("span", {}, name), h("b", { class: v > 0 ? "up" : "down" }, SIGN(v)), h("div", { class: v > 0 ? "up" : "down" }, bar)]; })) : null,
+      card.buttons.length ? h("div", { class: "row" }, card.buttons.map(([id, text], i) => h("button", { class: i ? "" : "primary", onclick: () => cardAction(id, card) }, text))) : null),
+    rest.length ? h("div", { class: "rest" }, rest.map(([text, tone]) => h("div", { class: "drop-line t-" + (tone || "plain") }, text))) : null);
+}
+
+function pastRow(card) {
+  const at = cardArt(card);
+  return h("button", { class: "past-row tone-" + card.tone, onclick: () => { helper.shown = card; helper.hot = ""; drawHelper(); } }, at >= 0 ? h("span", { class: "pic r-" + card.rarity }, bigArt(at)) : null,
+    h("span", {}, h("b", {}, card.verdict), h("span", { class: card.rarity }, card.title), h("small", {}, card.bars?.length ? card.bars.slice(0, 2).map(b => `${b.name} ${SIGN(b.v)}`).join(", ") : card.reason)));
+}
+
+const pasteBox = guard(async () => {
+  const text = h("textarea", { rows: 9, spellcheck: false, "aria-label": T("Описание вещи"), placeholder: T("Вставьте сюда вещь, скопированную в игре") });
+  const got = await dialog(close => [h("h2", {}, T("Проверить без игры")), text, h("div", { class: "actions" }, h("button", { onclick: () => close(null) }, T("Отмена")), h("button", { class: "primary", onclick: () => close(text.value) }, T("Оценить")))]);
+  if (got !== null) await onDrop(got, true);
+});
+
+const helperSettings = guard(async () => {
+  const pad = h("input", { type: "checkbox", checked: helper.pad, onchange: guard(async e => { helper.pad = e.target.checked; localStorage.setItem("helper-pad", helper.pad ? "on" : "off"); await tellHelper(); }) });
+  await dialog(close => [h("h2", {}, T("Настройки помощника")), h("label", { class: "inline" }, pad, " " + T("Проверять вещи стиками геймпада")), heroPick(),
+    ...[T("Левый стик показывает совет. Оба стика вместе записывают вещь как надетую на вас. На каждое нажатие программа один раз отправляет игре Ctrl+C."),
+      T("При открытом тайнике или торговце игра с геймпадом вместо копирования открывает поиск, поэтому проверяйте вещи в инвентаре."),
+      T("Игра должна быть в режиме окна без рамки, иначе карточку не видно. Программа читает буфер обмена, только когда вы нажали в игре Ctrl+C или стик геймпада."),
+      T("Цену помощник не знает: он смотрит, насколько сильны свойства вещи. Числа в скобках: 8/8 значит лучшая ступень из восьми."),
+      T("Пока помощник включён, ваш уровень и локацию программа берёт из журнала игры Client.txt.")].map(t => h("p", { class: "muted" }, t)),
+    h("div", { class: "actions" }, h("button", { class: "primary", onclick: () => close(null) }, T("Готово")))]);
+  drawHelper();
+});

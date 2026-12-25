@@ -10,7 +10,7 @@ using System.Windows.Forms;
 
 /// <summary>
 /// Ждёт вещь, скопированную игроком в игре через Ctrl+C. Одно нажатие — одно чтение буфера обмена.
-/// Клавиш программа не нажимает и в память игры не смотрит.
+/// В память игры программа не смотрит. С геймпада то же сочетание отправляет Gamepad, тоже одно на нажатие.
 /// </summary>
 sealed class ItemWatcher : NativeWindow, IDisposable
 {
@@ -44,6 +44,9 @@ sealed class ItemWatcher : NativeWindow, IDisposable
         if (m.Msg == ClipboardUpdate && on && Game.Active) Take();
         base.WndProc(ref m);
     }
+
+    /// <summary>Новое нажатие: ту же вещь надо принять ещё раз.</summary>
+    public void Again() { last = ""; }
 
     void Take()
     {
@@ -119,6 +122,7 @@ sealed class OverlayForm : Form
         {
             if (stays)
             {
+                if (Astray) { Location = Place(Size); Keep(); }
                 if (Game.Active != Visible) { if (Visible) Hide(); else Raise(); }
                 return;
             }
@@ -154,7 +158,7 @@ sealed class OverlayForm : Form
         int height;
         using (Graphics g = CreateGraphics()) height = Draw(g, false);
         Size size = new Size(S(340), height);
-        if (!placed || (!Visible && !stays)) Location = Place(size);
+        if (!placed || (!Visible && !stays) || Astray) Location = Place(size);
         placed = true;
         Size = size;
         Keep();
@@ -173,23 +177,41 @@ sealed class OverlayForm : Form
 
     public void Close(bool quiet) { hide.Stop(); Hide(); }
 
-    /// <summary>Место: где карточку оставили в прошлый раз, иначе у края экрана напротив курсора.</summary>
+    /// <summary>Место: где карточку оставили в прошлый раз, иначе у края. Всегда на экране с игрой, даже если курсор на другом.</summary>
     Point Place(Size size)
     {
+        Screen game = Game.Screen ?? Screen.FromPoint(Cursor.Position);
+        Point? saved = null;
         try
         {
-            string[] saved = File.Exists(memory) ? File.ReadAllText(memory).Split(' ') : new string[0];
+            string[] text = File.Exists(memory) ? File.ReadAllText(memory).Split(' ') : new string[0];
             int x, y;
-            if (saved.Length == 2 && int.TryParse(saved[0], out x) && int.TryParse(saved[1], out y))
-                foreach (Screen screen in Screen.AllScreens) if (screen.Bounds.Contains(x + 20, y + 20)) return new Point(x, y);
+            if (text.Length == 2 && int.TryParse(text[0], out x) && int.TryParse(text[1], out y)) saved = new Point(x, y);
         }
         catch (IOException) { }
         catch (UnauthorizedAccessException) { }
-        Rectangle area = Screen.FromPoint(Cursor.Position).Bounds;
-        if (stays) return new Point(area.Left + S(24), area.Top + area.Height / 5);
-        bool right = Cursor.Position.X > area.Left + area.Width / 2;
-        return new Point(right ? area.Left + S(24) : area.Right - size.Width - S(24), area.Top + (area.Height - size.Height) / 3);
+        if (saved != null)
+            foreach (Screen screen in Screen.AllScreens)
+                if (screen.Bounds.Contains(saved.Value.X + 20, saved.Value.Y + 20)) return Carry(saved.Value, size, screen.Bounds, game.Bounds);
+        // С геймпада курсор стоит где попало, а инвентарь справа: карточка идёт налево.
+        bool pad = (DateTime.UtcNow - Gamepad.Used).TotalSeconds < 5, left = pad || !game.Bounds.Contains(Cursor.Position) || Cursor.Position.X > game.Bounds.Left + game.Bounds.Width / 2;
+        return stays ? new Point(game.Bounds.Left + S(24), game.Bounds.Top + game.Bounds.Height / 5)
+            : new Point(left ? game.Bounds.Left + S(24) : game.Bounds.Right - size.Width - S(24), game.Bounds.Top + (game.Bounds.Height - size.Height) / 3);
     }
+
+    /// <summary>То же место на другом экране: доли свободного поля сохраняются.</summary>
+    public static Point Carry(Point at, Size size, Rectangle from, Rectangle to)
+    {
+        if (from == to) return at;
+        Func<int, int, int, int, int, int> scale = delegate(int v, int start, int room, int newStart, int newRoom)
+        {
+            return newStart + (int)Math.Round(Math.Max(0, Math.Min(1, (v - start) / (double)Math.Max(1, room))) * Math.Max(0, newRoom));
+        };
+        return new Point(scale(at.X, from.Left, from.Width - size.Width, to.Left, to.Width - size.Width), scale(at.Y, from.Top, from.Height - size.Height, to.Top, to.Height - size.Height));
+    }
+
+    /// <summary>Карточка не на том экране, где игра: игру перенесли на другой монитор.</summary>
+    bool Astray { get { Screen game = Game.Active ? Game.Screen : null; return game != null && grip == null && !game.Bounds.IntersectsWith(Bounds); } }
 
     /// <summary>Длинная карточка не уходит за нижний край.</summary>
     void Keep()
