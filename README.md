@@ -4,8 +4,10 @@
 
 **Билды, расчёт урона и русская вики по Path of Exile 2 в одной программе для Windows**
 
-<a href="README.en.md"><img src="docs/lang/en.svg" alt="English" height="38"></a>
-<a href="README.md"><img src="docs/lang/ru-on.svg" alt="Русский" height="38"></a>
+<p align="center">
+  <a href="readme/README.en.md"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/lang/en-inactive-dark.svg"><img src="docs/lang/en-inactive-light.svg" alt="English" height="32"></picture></a>
+  <a href="#poe2-build-studio"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/lang/ru-active-dark.svg"><img src="docs/lang/ru-active-light.svg" alt="Русский" height="32"></picture></a>
+</p>
 
 [**Скачать установщик**](https://github.com/andriuha102-design/poe2-build-studio/releases/latest) · [Возможности](#возможности) · [Сборка](#сборка-из-исходников)
 

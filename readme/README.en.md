@@ -4,12 +4,14 @@
 
 **Builds, damage calculation and an offline wiki for Path of Exile 2 in one Windows app**
 
-<a href="README.en.md"><img src="docs/lang/en-on.svg" alt="English" height="38"></a>
-<a href="README.md"><img src="docs/lang/ru.svg" alt="Русский" height="38"></a>
+<p align="center">
+  <a href="#poe2-build-studio"><picture><source media="(prefers-color-scheme: dark)" srcset="../docs/lang/en-active-dark.svg"><img src="../docs/lang/en-active-light.svg" alt="English" height="32"></picture></a>
+  <a href="../README.md"><picture><source media="(prefers-color-scheme: dark)" srcset="../docs/lang/ru-inactive-dark.svg"><img src="../docs/lang/ru-inactive-light.svg" alt="Русский" height="32"></picture></a>
+</p>
 
 [**Download the installer**](https://github.com/andriuha102-design/poe2-build-studio/releases/latest) · [Features](#features) · [Building](#building-from-source)
 
-![Build equipment](docs/en/items.jpg)
+![Build equipment](../docs/en/items.jpg)
 
 </div>
 
@@ -37,13 +39,13 @@ The interface is in English and Russian: switch it in the lower left corner. Bui
 
 | Tree | Wiki |
 |---|---|
-| ![Passive tree](docs/en/tree.jpg) | ![Wiki](docs/en/wiki.jpg) |
+| ![Passive tree](../docs/en/tree.jpg) | ![Wiki](../docs/en/wiki.jpg) |
 | **Comparison** | **Levelling plan** |
-| ![Stage comparison](docs/en/compare.jpg) | ![Levelling plan](docs/en/plan.jpg) |
+| ![Stage comparison](../docs/en/compare.jpg) | ![Levelling plan](../docs/en/plan.jpg) |
 | **Calculation** | **My builds** |
-| ![Damage and defence](docs/en/stats.jpg) | ![Build list](docs/en/home.jpg) |
+| ![Damage and defence](../docs/en/stats.jpg) | ![Build list](../docs/en/home.jpg) |
 | **Upgrade finder** | **Helper** |
-| ![Upgrade finder and fight conditions](docs/en/advice.jpg) | ![Loot helper](docs/en/helper.jpg) |
+| ![Upgrade finder and fight conditions](../docs/en/advice.jpg) | ![Loot helper](../docs/en/helper.jpg) |
 
 ## Installation
 
@@ -100,11 +102,11 @@ After a game patch the data is updated by `python -I -X utf8 tools/update.py` or
 
 ## Sources and licences
 
-The code is distributed under the [MIT](LICENSE) licence. Data and images belong to their authors and are not covered by it:
+The code is distributed under the [MIT](../LICENSE) licence. Data and images belong to their authors and are not covered by it:
 
 - calculation and build data: [Path of Building 2](https://github.com/PathOfBuildingCommunity/PathOfBuilding-PoE2), MIT;
 - drops and monsters: [poe2wiki.net](https://www.poe2wiki.net), CC BY-NC-SA;
 - game tables: [repoe-fork](https://repoe-fork.github.io);
 - Path of Exile 2 texts and images: © Grinding Gear Games.
 
-Details: [THIRD-PARTY.md](THIRD-PARTY.md). This is a free fan project. This product isn't affiliated with or endorsed by Grinding Gear Games in any way.
+Details: [THIRD-PARTY.md](../THIRD-PARTY.md). This is a free fan project. This product isn't affiliated with or endorsed by Grinding Gear Games in any way.
