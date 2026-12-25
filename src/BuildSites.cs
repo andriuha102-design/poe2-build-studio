@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Net;
@@ -71,7 +71,6 @@ static class BuildSites
         new Site("pob.codes", @"pob\.codes/b/([\w-]+)", "https://api.pob.codes/{0}/raw"),
         new Site("poe2db", @"poe2db\.tw/(?:\w+/)?pob/([\w-]+)", "https://poe2db.tw/pob/{0}/raw"),
         new Site("Pastebin", @"pastebin\.com/(?:raw/)?(\w+)", "https://pastebin.com/raw/{0}"),
-        new Site("Rentry", @"rentry\.(?:co|org)/([\w-]+)", "https://rentry.co/paste/{0}/raw"),
     };
 
     const int MaxBytes = 4 * 1024 * 1024;
@@ -80,6 +79,9 @@ static class BuildSites
     {
         url = (url ?? "").Trim();
         if (!Regex.IsMatch(url, "^https?://", RegexOptions.IgnoreCase)) url = "https://" + url;
+        // Rentry отдаёт текст страниц программам только по коду доступа, выданному сайтом.
+        if (Regex.IsMatch(url, @"^https?://(?:www\.)?rentry\.(?:co|org)/", RegexOptions.IgnoreCase))
+            throw new InvalidOperationException(Lang.T("Rentry больше не отдаёт код программам. Откройте страницу в браузере, скопируйте код билда и вставьте его сюда.", "Rentry no longer gives codes to programs. Open the page in a browser, copy the build code and paste it here."));
         foreach (Site site in Sites)
         {
             Match m = site.Link.Match(url);
@@ -87,8 +89,8 @@ static class BuildSites
         }
         if (Guide.IsMatch(url)) return FetchGuide(url);
         throw new InvalidOperationException(
-            Lang.T("Эта ссылка не ведёт на код билда. Поддерживаются Maxroll (poe2/pob), pobb.in, poe.ninja, pob.codes, poe2db, Pastebin и Rentry. Для других сайтов подойдёт код Path of Building 2 или файл .build.",
-                "This link does not lead to a build code. Supported: Maxroll (poe2/pob), pobb.in, poe.ninja, pob.codes, poe2db, Pastebin and Rentry. For other sites use a Path of Building 2 code or a .build file."));
+            Lang.T("Эта ссылка не ведёт на код билда. Поддерживаются Maxroll (poe2/pob), pobb.in, poe.ninja, pob.codes, poe2db и Pastebin. Для других сайтов подойдёт код Path of Building 2 или файл .build.",
+                "This link does not lead to a build code. Supported: Maxroll (poe2/pob), pobb.in, poe.ninja, pob.codes, poe2db and Pastebin. For other sites use a Path of Building 2 code or a .build file."));
     }
 
     static readonly Regex Guide = new Regex(@"^https?://(?:www\.)?maxroll\.gg/poe2/(?:build-guides|getting-started)/[\w-]+/?(?:[?#].*)?$", RegexOptions.IgnoreCase);

@@ -129,6 +129,25 @@ class Build {
     kids(this.studio, "Own").filter(o => o.getAttribute("key") === key).forEach(o => o.remove());
     if (yes) this.add(this.studio, "Own", { key });
   }
+  // --- условия боя: раздел Config, как его пишет Path of Building 2 ---
+  configSet() { return this.activeSet("Config", "ConfigSet", "activeConfigSet") || kid(this.root, "Config"); }
+  config(name) {
+    const el = kids(this.configSet(), "Input").find(i => i.getAttribute("name") === name);
+    return el && (el.getAttribute("boolean") ?? el.getAttribute("string") ?? el.getAttribute("number"));
+  }
+  setConfig(name, value) {
+    this.ensure(this.root, "Config");
+    const set = this.configSet();
+    kids(set, "Input").filter(i => i.getAttribute("name") === name).forEach(i => i.remove());
+    if (value) this.add(set, "Input", { name, [typeof value === "boolean" ? "boolean" : "string"]: value });
+  }
+
+  /** Что надето на персонаже игрока: слот → описание вещи. */
+  get worn() { return new Map(kids(kid(this.root, "Studio"), "Worn").map(w => [w.getAttribute("slot"), w.textContent.trim()])); }
+  setWorn(slot, raw) {
+    kids(this.studio, "Worn").filter(w => w.getAttribute("slot") === slot).forEach(w => w.remove());
+    if (raw) this.add(this.studio, "Worn", { slot }).textContent = raw;
+  }
   get myLevel() { return Number(kid(this.root, "Studio")?.getAttribute("level")) || 0; }
   set myLevel(v) { this.studio.setAttribute("level", v); }
   get mainGroup() { return Number(this.head.getAttribute("mainSocketGroup")) || 1; }

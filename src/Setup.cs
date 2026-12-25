@@ -13,12 +13,13 @@ using Microsoft.Win32;
 
 [assembly: AssemblyTitle("PoE2 Build Studio: установка")]
 [assembly: AssemblyProduct("PoE2 Build Studio")]
-[assembly: AssemblyVersion("1.0.0.0")]
+[assembly: AssemblyVersion("1.1.0.0")]
 
 /// <summary>
 /// Установщик и удаление в одном исходнике. Установщик несёт программу внутри себя (ресурс payload.zip),
 /// без неё тот же файл работает как удаление. Права администратора не нужны: всё ставится в папку пользователя.
-/// Ключи: /silent — без окна, /dir=папка, /noshortcuts — без ярлыков и записи в списке программ.
+/// Ключи: /silent — без окна, /dir=папка, /noshortcuts — без ярлыков и записи в списке программ,
+/// /open — обновление из самой программы: ошибку показать, в конце открыть программу.
 /// </summary>
 static class Setup
 {
@@ -30,7 +31,7 @@ static class Setup
     [STAThread]
     static int Main(string[] args)
     {
-        bool silent = args.Contains("/silent"), install = Payload() != null;
+        bool silent = args.Contains("/silent"), open = args.Contains("/open"), install = Payload() != null;
         shortcuts = !args.Contains("/noshortcuts");
         string dir = args.Where(a => a.StartsWith("/dir=", StringComparison.Ordinal)).Select(a => a.Substring(5)).FirstOrDefault();
         string here = Path.GetDirectoryName(Assembly.GetExecutingAssembly().Location);
@@ -45,7 +46,14 @@ static class Setup
         }
         try
         {
-            if (silent) { if (install) Install(true, delegate { }); else Remove(); return 0; }
+            if (silent)
+            {
+                if (!install) { Remove(); return 0; }
+                // При обновлении ярлык на рабочем столе не возвращаем, если человек его убрал.
+                Install(!open || File.Exists(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory), Name + ".lnk")), delegate { });
+                if (open) Process.Start(Path.Combine(Folder, Exe));
+                return 0;
+            }
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
             if (install) Application.Run(new SetupForm());
@@ -58,7 +66,7 @@ static class Setup
         }
         catch (Exception e)
         {
-            if (silent) Console.Error.WriteLine(e.Message); else MessageBox.Show(e.Message, Name, MessageBoxButtons.OK, MessageBoxIcon.Error);
+            if (silent && !open) Console.Error.WriteLine(e.Message); else MessageBox.Show(e.Message, Name, MessageBoxButtons.OK, MessageBoxIcon.Error);
             return 1;
         }
     }
@@ -73,7 +81,7 @@ static class Setup
         for (int i = 0; ; i++)
         {
             try { using (File.Open(exe, FileMode.Open, FileAccess.ReadWrite, FileShare.None)) return; }
-            catch (IOException) { if (i == 10) throw new InvalidOperationException("PoE2 Build Studio открыта. Закройте её и повторите."); }
+            catch (IOException) { if (i == 40) throw new InvalidOperationException("PoE2 Build Studio открыта. Закройте её и повторите."); }
             Thread.Sleep(300);
         }
     }
@@ -111,7 +119,7 @@ static class Setup
         {
             key.SetValue("DisplayName", Name);
             key.SetValue("DisplayIcon", Path.Combine(Folder, Exe));
-            key.SetValue("DisplayVersion", "1.0");
+            key.SetValue("DisplayVersion", Assembly.GetExecutingAssembly().GetName().Version.ToString(2));
             key.SetValue("InstallLocation", Folder);
             key.SetValue("UninstallString", "\"" + Path.Combine(Folder, Remover) + "\"");
             key.SetValue("NoModify", 1);

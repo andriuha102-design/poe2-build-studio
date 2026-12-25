@@ -23,6 +23,10 @@ const host = (() => {
     let next = 1;
     wv.addEventListener("message", e => {
       if (e.data.files) return importFiles(e.data.files);
+      if (e.data.drop) return onDrop(e.data.drop);
+      if (e.data.overlay) return cardAction(e.data.overlay);
+      if (e.data.game) return onGame(e.data.game);
+      if (e.data.step) return toggleStep(false);
       const w = waiting.get(e.data.id);
       waiting.delete(e.data.id);
       if (e.data.error) w?.reject(new Error(e.data.error)); else w?.resolve(e.data.result);
@@ -43,6 +47,14 @@ const host = (() => {
     delete: a => { delete ls[key(a.name)]; },
     folder: () => { throw new Error(T("Папка доступна только в программе.")); },
     lang: () => true,
+    helper: () => true,
+    overlay: () => true,
+    step: () => true,
+    "step-card": () => true,
+    planner: () => { throw new Error(T("Отправить билд в игру можно только из программы.")); },
+    nodes: () => { throw new Error(T("Расчёт доступен только в программе.")); },
+    supports: () => { throw new Error(T("Расчёт доступен только в программе.")); },
+    program: () => { throw new Error(T("Обновление доступно только в программе.")); },
     trade: () => { throw new Error(T("Сайт торговли открывается только из программы.")); },
     calc: () => { throw new Error(T("Расчёт доступен только в программе.")); },
     skills: () => { throw new Error(T("Расчёт доступен только в программе.")); },
@@ -140,9 +152,9 @@ function brief(head) {
 /** Показывает один из экранов: home, editor или wiki. */
 function view(name) {
   hideItemTip();
-  for (const id of ["home", "editor", "compare", "wiki"]) $(id).hidden = id !== name;
+  for (const id of ["home", "editor", "compare", "helper", "wiki"]) $(id).hidden = id !== name;
   $("nav-build").hidden = !build;
-  for (const [id, screen] of [["nav-builds", "home"], ["nav-build", "editor"], ["nav-compare", "compare"], ["nav-wiki", "wiki"]]) $(id).setAttribute("aria-current", String(screen === name));
+  for (const [id, screen] of [["nav-builds", "home"], ["nav-build", "editor"], ["nav-compare", "compare"], ["nav-helper", "helper"], ["nav-wiki", "wiki"]]) $(id).setAttribute("aria-current", String(screen === name));
 }
 
 /** Лицо билда: оружие (или другая вещь с картинкой) и основные умения. */
@@ -662,10 +674,11 @@ function renderItems() {
 
 function renderInfo() {
   $("info").replaceChildren(h("div", { class: "info" }, h("section", { id: "calc-panel" }),
-    h("section", { class: "notes" }, h("h2", {}, T("Заметки")),
+    h("section", { class: "notes" }, h("div", { id: "advice" }), h("h2", {}, T("Заметки")),
       h("textarea", { value: build.notes, "aria-label": T("Заметки"), placeholder: T("Порядок прокачки, ротация, что купить первым"),
         oninput: debounce(e => { build.notes = e.target.value; commit(true); }) }))));
   drawCalcPanel();
+  drawAdvice();
   loadSkillList();
 }
 
@@ -696,9 +709,10 @@ async function applyLanguage() {
   await host("lang", { value: lang.code });
   translatePage();
   renderSegments();
-  const screen = ["home", "editor", "compare", "wiki"].find(id => !$(id).hidden) || "home";
+  const screen = ["home", "editor", "compare", "helper", "wiki"].find(id => !$(id).hidden) || "home";
   if (screen === "wiki") await openWiki(wiki.id);
   if (screen === "compare") await openCompare();
+  if (screen === "helper") await openHelper();
   if (!build) return screen === "home" ? showHome() : undefined;
   renderBar();
   renderTreeBar();
@@ -720,6 +734,7 @@ $("folder").onclick = guard(() => host("folder"));
 $("nav-builds").onclick = guard(showHome);
 $("nav-build").onclick = () => { view("editor"); showTab(tab); };
 $("nav-compare").onclick = openCompare;
+$("nav-helper").onclick = openHelper;
 $("nav-update").onclick = openUpdate;
 $("calc").onclick = () => showTab("info");
 $("nav-wiki").onclick = guard(() => openWiki());
@@ -761,4 +776,8 @@ guard(async () => {
   bases = new Map(b.map(x => [x.n, x]));
   uniques = u;
   await applyLanguage();
+  if (helper.on) await host("helper", { on: "1" });
+  if (step.on) await host("step", { on: "1" }).catch(e => { step.on = false; toast(e.message, true); });
+  // Новая версия программы: тихо отмечаем кнопку, ничего не скачивая.
+  host("program").then(p => { if (p.newer) $("nav-update").classList.add("fresh"); }).catch(() => {});
 })();

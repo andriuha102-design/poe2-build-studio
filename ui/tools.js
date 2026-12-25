@@ -37,7 +37,22 @@ function recalc(fresh) {
   calcTimer = setTimeout(runCalc, fresh ? 50 : 300);
 }
 
-const askCalc = async (op, xml, group = 0) => JSON.parse(await host(op, { xml, group }));
+/** Дерева самых старых версий в программе нет: такой билд считаем на старейшем из имеющихся, как его и показывает редактор. */
+async function calcXml(xml) {
+  const b = new Build(xml), now = b.specIndex, last = TREE_VERSIONS.at(-1);
+  const old = b.specs.flatMap((s, i) => TREE_VERSIONS.includes(s.getAttribute("treeVersion")) ? [] : [i]);
+  if (!old.length) return xml;
+  const p = await passivesFor(last);
+  for (const i of old) {
+    b.specIndex = i;
+    const s = b.readSpec(p);
+    s.nodes = new Set([...s.nodes].filter(id => p.nodes.has(id)));
+    b.writeSpec(s, last);
+  }
+  b.specIndex = now;
+  return b.toXml();
+}
+const askCalc = async (op, xml, group = 0) => JSON.parse(await host(op, { xml: await calcXml(xml), group }));
 const bestSkill = list => list.reduce((a, b) => b.dps > (a?.dps || 0) ? b : a, null);
 
 async function runCalc() {
@@ -133,6 +148,7 @@ function drawCalcPanel() {
   const row = ([k, name, unit, digits, scale]) => s[k] ? [h("dt", {}, T(name)), h("dd", {}, statText(s[k], unit, digits, scale), calc.before ? statDelta(s[k], calc.before[k], unit, digits, scale) : null)] : null;
   box.replaceChildren(
     h("label", { class: "calc-pick" }, T("Главное умение"), pick),
+    fightPanel(),
     calc.minion ? h("p", { class: "hint" }, T("Урон наносят приспешники.")) : "",
     s.DPS ? "" : h("div", { class: "advice-box" }, T("Урон не посчитан: в билде нет подходящего оружия или умения, которое бьёт само.")),
     unset ? h("div", { class: "advice-box" }, h("p", {}, T("У {0} узлов дерева не выбрано, что они дают: силу, ловкость или интеллект. Расчёт из‑за этого занижен.", unset)),
@@ -143,7 +159,7 @@ function drawCalcPanel() {
       h("dd", { class: s[k] < (s["Req" + k] || 0) ? "lack" : "" }, statText(s[k] || 0), s["Req" + k] ? h("small", {}, " " + T("нужно {0}", s["Req" + k])) : null)])),
     calc.warnings.length ? h("h3", {}, T("На что обратить внимание")) : "",
     calc.warnings.length ? h("ul", { class: "warnings" }, calc.warnings.map(w => h("li", {}, trWarning(w)))) : "",
-    h("p", { class: "hint" }, T("Считает Path of Building 2 против сильного босса. Билды с сайтов часто без редких свойств вещей, тогда числа ниже настоящих.")));
+    h("p", { class: "hint" }, T("Считает Path of Building 2. Противника и заряды можно выбрать в «Условиях боя». Билды с сайтов часто без редких свойств вещей, тогда числа ниже настоящих.")));
 }
 
 /** Влияние предмета, который сейчас набирают в окне, на показатели билда. */
@@ -366,18 +382,18 @@ const gemNeeds = gem => GEM_LEVELS[Math.max(1, gem.tier) - 1] || 90;
 const ACTS = [[1, 15, 4], [16, 32, 8], [33, 45, 12], [46, 53, 16], [54, 60, 20], [61, 64, 24], [65, 100, 24]];
 
 /** Порядок узлов: от начала дерева каждый раз к ближайшему крупному узлу билда. */
-function nodeOrder() {
-  const own = [...state.nodes].filter(id => passives.shown.has(id)), left = new Set(own.filter(id => !passives.isRoot(id))), done = new Set(own.filter(id => passives.isRoot(id))), order = [];
+function nodeOrder(s = state, p = passives) {
+  const own = [...s.nodes].filter(id => p.shown.has(id)), left = new Set(own.filter(id => !p.isRoot(id))), done = new Set(own.filter(id => p.isRoot(id))), order = [];
   const big = n => n.k === "notable" || n.k === "keystone" || n.k === "jewel";
   while (left.size) {
     const prev = new Map(), queue = [...done];
     let goal = 0, last = 0;
-    for (let i = 0; i < queue.length && !goal; i++) for (const to of passives.neighbours(queue[i])) {
+    for (let i = 0; i < queue.length && !goal; i++) for (const to of p.neighbours(queue[i])) {
       if (!left.has(to) || prev.has(to)) continue;
       prev.set(to, done.has(queue[i]) ? 0 : queue[i]);
       queue.push(to);
       last = to;
-      if (big(passives.nodes.get(to))) { goal = to; break; }
+      if (big(p.nodes.get(to))) { goal = to; break; }
     }
     goal ||= last;
     // Узлы без связи (помазания, самоцветы) очков не требуют и в план не входят.
@@ -386,7 +402,7 @@ function nodeOrder() {
     for (let id = goal; id; id = prev.get(id)) path.unshift(id);
     for (const id of path) { left.delete(id); done.add(id); order.push(id); }
   }
-  return order.map(id => passives.nodes.get(id));
+  return order.map(id => p.nodes.get(id));
 }
 
 const renderPlan = guard(async () => {
@@ -395,9 +411,7 @@ const renderPlan = guard(async () => {
   await loadWiki();
   if (build !== opened || tab !== "plan") return;
   const order = nodeOrder(), asc = order.filter(n => n.a), tree = order.filter(n => !n.a), need = shoppingList(), my = build.myLevel;
-  // Очки наборов оружия общие: узлы первого и второго набора тратят их параллельно.
-  let used = { 0: 0, 1: 0, 2: 0 };
-  const costs = tree.map(n => { if (!n.free && !n.choice) used[passives.mode(n.id)]++; return used[0] + Math.max(used[1], used[2]); });
+  const costs = nodeCosts(tree, passives);
   const areas = wiki.data.entries.filter(e => e.s === "area" && !/город|town/.test(e.c)).map(e => [e, Number(e.c.match(/^\D+ (\d),/)?.[1]), Number(e.c.match(/(?:уровень|level) (\d+)/)?.[1])]);
   let from = 0;
   const node = n => { const info = passives.info(n), [sheet, i] = nodeSheet(info.icon ?? -1), el = h("div", { class: "chip" }, iconEl(sheet, i, 34), h("span", {}, lang.name("node", info.name)));
@@ -426,6 +440,7 @@ const renderPlan = guard(async () => {
   box.replaceChildren(
     stageTabs(build.itemSets, build.itemSet, guard(async id => { build.itemSet = id; await stageChanged(build.itemSet); renderPlan(); })) || "",
     h("div", { class: "pane-head" }, h("label", { class: "inline" }, T("Мой уровень в игре") + " ", h("input", { type: "number", min: 1, max: 100, value: my || "", onchange: e => { build.myLevel = clampLevel(e.target.value); commit(true); renderPlan().then(() => box.querySelector(".act.now")?.scrollIntoView({ behavior: "smooth", block: "start" })); } })),
+      h("button", { class: "primary", onclick: () => sendToGame(build, buildName) }, T("Показать билд на дереве в игре")),
       next.length ? [h("span", { class: "muted" }, T("Ближайшие цели:")), h("div", { class: "gem-list" }, next.map(node))] : null),
     h("p", { class: "hint" }, T("План составлен программой: от начала дерева к ближайшим крупным узлам этого билда. Если у автора есть этапы для разных уровней, выберите нужный сверху.")),
     ...cards.filter(Boolean),
@@ -437,7 +452,20 @@ const slotOfKey = key => { const slot = key.split("|")[0]; return /^\d+$/.test(s
 
 const openUpdate = guard(async () => {
   const box = h("div", {}, h("p", {}, T("Проверяю, есть ли новые данные игры…"))), acts = h("div", { class: "actions" });
-  const shown = dialog(close => { acts.append(h("button", { onclick: () => close(null) }, T("Закрыть"))); return [h("h2", {}, T("Обновление данных игры")), box, acts]; });
+  const shown = dialog(close => { acts.append(h("button", { onclick: () => close(null) }, T("Закрыть"))); return [h("h2", {}, T("Обновление")), box, acts]; });
+  const own = h("div", {});
+  box.before(own);
+  host("program").then(p => {
+    own.append(h("p", {}, p.newer ? T("Вышла версия программы {0}, у вас {1}.", p.latest, p.current) : T("Программа версии {0}, новее пока нет.", p.current)));
+    if (!p.newer) return;
+    own.append(p.can ? h("p", {}, T("Программа скачает установщик (около 45 МБ), закроется и откроется уже новой. Билды сохранятся.")) : "",
+      h("button", { class: "primary", onclick: guard(async e => {
+        if (!p.can) return host("releases");
+        e.target.disabled = true;
+        e.target.textContent = T("Скачиваю…");
+        try { await saving; await host("program-update"); } finally { e.target.disabled = false; e.target.textContent = T("Обновить программу"); }
+      }) }, p.can ? T("Обновить программу") : T("Открыть страницу программы")));
+  }).catch(e => own.append(h("p", { class: "hint" }, e.message)));
   let v;
   try { v = await host("version"); } catch (e) { box.replaceChildren(h("p", {}, e.message)); return shown; }
   const fresh = v.latest === v.current;

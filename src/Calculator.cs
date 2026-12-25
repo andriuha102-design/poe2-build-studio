@@ -33,7 +33,11 @@ sealed class Calculator : IDisposable
             }
             string answer = await work;
             if (answer.StartsWith("!", StringComparison.Ordinal))
-                throw new InvalidOperationException(Lang.T("Path of Building не смог посчитать билд: ", "Path of Building could not calculate the build: ") + answer.Substring(1));
+            {
+                // После ошибки Path of Building ждёт ответа в своём окне и других билдов уже не считает.
+                Stop();
+                throw new InvalidOperationException(Lang.T("Path of Building не смог посчитать билд: ", "Path of Building could not calculate the build: ") + answer.Substring(1).Split(new[] { "\nv? ?", "\nPress Enter" }, StringSplitOptions.None)[0].Trim());
+            }
             return answer;
         }
         catch (IOException)

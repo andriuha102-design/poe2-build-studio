@@ -112,6 +112,7 @@ def update():
         step("Собираю предметы и дерево", "build_data.py", os.path.join("vendor", "pob2"), os.path.join("ui", "data"))
         step("Собираю перевод", "build_ru.py", ".")
         step("Собираю вики", "build_wiki.py", ".")
+        step("Собираю ступени свойств", "build_tiers.py")
 
     rebuild()
     before = len(glob.glob("vendor/repoe/Art/**/*.webp", recursive=True))

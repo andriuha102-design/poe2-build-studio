@@ -13,7 +13,7 @@ using Microsoft.Web.WebView2.WinForms;
 
 [assembly: AssemblyTitle("PoE2 Build Studio")]
 [assembly: AssemblyProduct("PoE2 Build Studio")]
-[assembly: AssemblyVersion("1.0.0.0")]
+[assembly: AssemblyVersion("1.1.0.0")]
 
 /// <summary>Язык сообщений программы, его выбирает интерфейс.</summary>
 static class Lang
@@ -60,11 +60,20 @@ sealed class MainForm : Form
     SiteWindow site;
     readonly BuildStore store;
     readonly Calculator calculator = new Calculator();
+    ItemWatcher watcher;
+    OverlayForm overlay, stepCard;
+    GameLog log;
+    readonly string gameFolder, logFile;
     readonly JavaScriptSerializer json = new JavaScriptSerializer { MaxJsonLength = 64 * 1024 * 1024 };
 
     public MainForm(string data)
     {
         store = new BuildStore(data);
+        // Переносная копия с --data не трогает папку настоящей игры: берёт журнал и планировщик рядом с билдами.
+        string own = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "PoE2 Build Studio");
+        bool real = string.Equals(data, own, StringComparison.OrdinalIgnoreCase);
+        gameFolder = real ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "My Games", "Path of Exile 2") : data;
+        logFile = real ? null : Path.Combine(data, "Client.txt");
         Text = "PoE2 Build Studio";
         BackColor = Color.FromArgb(20, 23, 24);
         ClientSize = new Size(1360, 860);
@@ -75,7 +84,14 @@ sealed class MainForm : Form
         web.DefaultBackgroundColor = BackColor;
         Controls.Add(web);
         Load += async delegate { await Start(); };
-        FormClosed += delegate { calculator.Dispose(); };
+        FormClosed += delegate
+        {
+            calculator.Dispose();
+            if (watcher != null) watcher.Dispose();
+            if (overlay != null) overlay.Dispose();
+            if (log != null) log.Dispose();
+            if (stepCard != null) stepCard.Dispose();
+        };
     }
 
     async Task Start()
@@ -132,6 +148,52 @@ sealed class MainForm : Form
         if (!IsDisposed && web.CoreWebView2 != null) web.CoreWebView2.PostWebMessageAsJson(json.Serialize(reply));
     }
 
+    void Post(string key, object value)
+    {
+        if (!IsDisposed && web.CoreWebView2 != null) web.CoreWebView2.PostWebMessageAsJson(json.Serialize(new Dictionary<string, object> { { key, value } }));
+    }
+
+    /// <summary>Помощник по дропу: пока он выключен, буфер обмена никто не слушает.</summary>
+    void Watch(bool on)
+    {
+        if (watcher == null)
+        {
+            if (!on) return;
+            watcher = new ItemWatcher(delegate(string text) { Post("drop", text); });
+        }
+        watcher.On = on;
+        if (!on && overlay != null) overlay.Hide();
+    }
+
+    void ShowCard(string card, bool brief)
+    {
+        if (overlay == null) overlay = new OverlayForm(store.Folder, false, delegate(string button) { Post("overlay", button); });
+        overlay.Show(card, brief);
+    }
+
+    /// <summary>Окно с шагом прокачки: включает чтение журнала игры.</summary>
+    void Step(bool on)
+    {
+        if (log != null) log.Dispose();
+        log = null;
+        if (!on)
+        {
+            if (stepCard != null) stepCard.Close(true);
+            return;
+        }
+        string file = logFile ?? Game.Log();
+        if (file == null || !File.Exists(file)) throw new InvalidOperationException(Lang.T("Не найден журнал игры Client.txt. Проверьте, что Path of Exile 2 установлена на этом компьютере.", "The game log Client.txt was not found. Check that Path of Exile 2 is installed on this computer."));
+        log = new GameLog(file, delegate(Dictionary<string, object> news) { Post("game", news); });
+        log.Start();
+    }
+
+    void ShowStep(string card)
+    {
+        if (log == null) return;
+        if (stepCard == null) stepCard = new OverlayForm(store.Folder, true, delegate(string button) { Post("step", button); });
+        stepCard.Show(card, false);
+    }
+
     void OpenSite(string url)
     {
         string address = SiteWindow.Address(url);
@@ -169,10 +231,23 @@ sealed class MainForm : Form
                 Process.Start(await Task.Run(() => TradeSite.Search(name, type)));
                 return true;
             case "calc":
-            case "skills": return await calculator.Ask(op, arg("xml"), arg("group"));
+            case "skills":
+            case "nodes":
+            case "supports": return await calculator.Ask(op, arg("xml"), arg("group"));
             case "version": return await Task.Run(() => Updater.Check());
             case "update":
                 Updater.Start();
+                BeginInvoke((Action)Close);
+                return true;
+            case "helper": Watch(arg("on") != ""); return true;
+            case "overlay": ShowCard(arg("card"), arg("brief") != ""); return true;
+            case "step": Step(arg("on") != ""); return true;
+            case "step-card": ShowStep(arg("card")); return true;
+            case "planner": return Game.SavePlan(gameFolder, arg("name"), arg("text"));
+            case "program": return await Task.Run(() => ProgramUpdate.Check());
+            case "program-update":
+                string setup = await Task.Run(() => ProgramUpdate.Download());
+                ProgramUpdate.Start(setup);
                 BeginInvoke((Action)Close);
                 return true;
             case "releases": Process.Start("https://github.com/andriuha102-design/poe2-build-studio/releases/latest"); return true;

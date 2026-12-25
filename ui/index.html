@@ -12,6 +12,7 @@
   <button id="nav-builds"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2l3 4v10H9V6zM7 16h10M12 16v5M10.500 21h3"/></svg><span>Билды</span></button>
   <button id="nav-build" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="5" r="2.500"/><circle cx="5" cy="18" r="2.500"/><circle cx="19" cy="18" r="2.500"/><path d="M12 7.500V13M12 13l-5.500 3.200M12 13l5.500 3.200"/></svg><span>Открытый билд</span></button>
   <button id="nav-compare"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v18M7 21h10M4 7h16M7 7l-4 7h8zM17 7l-4 7h8z"/></svg><span>Сравнение</span></button>
+  <button id="nav-helper"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 10h14v10H5zM5 10l2-5h10l2 5M12 10v4M10 14h4v2h-4z"/></svg><span>Помощник</span></button>
   <button id="nav-wiki"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6C9 4 5 4 3 5v14c2-1 6-1 9 1 3-2 7-2 9-1V5c-2-1-6-1-9 1zM12 6v14"/></svg><span>Вики</span></button>
   <span class="space"></span>
   <button id="nav-update"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.500-5.800M20 3v5h-5"/></svg><span>Обновление</span></button>
@@ -29,7 +30,7 @@
   </div>
   <ul id="builds"></ul>
   <div class="tipline">
-    <p class="hint">Ссылки: Maxroll, pobb.in, poe.ninja, pob.codes, poe2db, Pastebin, Rentry. С любого другого сайта подойдёт скопированный код или файл .build, его можно перетащить сюда.</p>
+    <p class="hint">Ссылки: Maxroll, pobb.in, poe.ninja, pob.codes, poe2db, Pastebin. С любого другого сайта подойдёт скопированный код или файл .build, его можно перетащить сюда.</p>
     <p class="hint">Mobalytics: откройте сайт кнопкой выше или вставьте ссылку на билд, затем дважды нажмите «Download Build File»: на странице и в открывшемся окошке.</p>
   </div>
 </main>
@@ -46,6 +47,11 @@
 <section id="compare" class="view" hidden>
   <header><h1>Сравнение</h1></header>
   <div id="compare-body"></div>
+</section>
+
+<section id="helper" class="view" hidden>
+  <header><h1>Помощник по дропу</h1></header>
+  <div id="helper-body"></div>
 </section>
 
 <div id="editor" class="view" hidden>
@@ -101,6 +107,8 @@
 <script src="planner.js"></script>
 <script src="wiki.js"></script>
 <script src="tools.js"></script>
+<script src="coach.js"></script>
+<script src="helper.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
