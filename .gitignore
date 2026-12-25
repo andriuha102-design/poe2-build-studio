@@ -1,0 +1,8 @@
+# Скачивается скриптами из tools
+/vendor/
+# Готовая программа и установщик лежат в выпусках (Releases)
+/PoE2 Build Studio/
+*.exe
+/_update/
+/update-error.txt
+__pycache__/

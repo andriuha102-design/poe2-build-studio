@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:">
+<title>PoE2 Build Studio</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<nav id="rail" aria-label="Разделы программы">
+  <button id="nav-builds"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2l3 4v10H9V6zM7 16h10M12 16v5M10.500 21h3"/></svg><span>Билды</span></button>
+  <button id="nav-build" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="5" r="2.500"/><circle cx="5" cy="18" r="2.500"/><circle cx="19" cy="18" r="2.500"/><path d="M12 7.500V13M12 13l-5.500 3.200M12 13l5.500 3.200"/></svg><span>Открытый билд</span></button>
+  <button id="nav-compare"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v18M7 21h10M4 7h16M7 7l-4 7h8zM17 7l-4 7h8z"/></svg><span>Сравнение</span></button>
+  <button id="nav-wiki"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6C9 4 5 4 3 5v14c2-1 6-1 9 1 3-2 7-2 9-1V5c-2-1-6-1-9 1zM12 6v14"/></svg><span>Вики</span></button>
+  <span class="space"></span>
+  <button id="nav-update"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.500-5.800M20 3v5h-5"/></svg><span>Обновление</span></button>
+  <select class="lang" aria-label="Язык"><option value="ru">Русский</option><option value="en">English</option></select>
+</nav>
+
+<main id="home" class="view" hidden>
+  <header><h1>Мои билды</h1><span class="space"></span><button id="folder" class="quiet">Открыть папку</button></header>
+  <div class="import">
+    <textarea id="source" class="frame" rows="1" spellcheck="false" aria-label="Ссылка на билд или код Path of Building 2" placeholder="Вставьте ссылку на билд или код Path of Building 2"></textarea>
+    <button id="import" class="primary">Импортировать</button>
+    <button id="mobalytics">Открыть Mobalytics</button>
+    <button id="open-file">Открыть файл .build</button>
+    <input id="file" type="file" accept=".build,.json,.xml,.txt" hidden>
+  </div>
+  <ul id="builds"></ul>
+  <div class="tipline">
+    <p class="hint">Ссылки: Maxroll, pobb.in, poe.ninja, pob.codes, poe2db, Pastebin, Rentry. С любого другого сайта подойдёт скопированный код или файл .build, его можно перетащить сюда.</p>
+    <p class="hint">Mobalytics: откройте сайт кнопкой выше или вставьте ссылку на билд, затем дважды нажмите «Download Build File»: на странице и в открывшемся окошке.</p>
+  </div>
+</main>
+
+<section id="wiki" class="view" hidden>
+  <header><h1>Вики</h1><div class="frame search"><input id="wiki-find" type="search" placeholder="Найти предмет, умение, локацию, монстра или термин" aria-label="Поиск по вики"></div><span id="wiki-count" class="muted"></span></header>
+  <div class="wiki-body">
+    <nav id="wiki-sections" aria-label="Разделы вики"></nav>
+    <div class="frame column"><select id="wiki-group" aria-label="Фильтр" hidden></select><div id="wiki-list"></div></div>
+    <div class="frame column"><article id="wiki-article"></article></div>
+  </div>
+</section>
+
+<section id="compare" class="view" hidden>
+  <header><h1>Сравнение</h1></header>
+  <div id="compare-body"></div>
+</section>
+
+<div id="editor" class="view" hidden>
+  <header class="bar">
+    <input id="name" class="title" aria-label="Название билда" maxlength="100" spellcheck="false">
+    <select id="class" aria-label="Класс"></select>
+    <select id="asc" aria-label="Вознесение"></select>
+    <label class="inline"><span>Уровень</span> <input id="level" type="number" min="1" max="100"></label>
+    <span class="space"></span>
+    <button id="undo" class="quiet" title="Ctrl+Z">Отменить</button>
+    <button id="export" class="primary">Скопировать код</button>
+  </header>
+  <nav class="tabs" role="tablist">
+    <button role="tab" data-tab="tree">Дерево</button>
+    <button role="tab" data-tab="skills">Умения</button>
+    <button role="tab" data-tab="items">Снаряжение</button>
+    <button role="tab" data-tab="plan">Прокачка</button>
+    <button role="tab" data-tab="shop">Покупки</button>
+    <button role="tab" data-tab="info">Обзор и заметки</button>
+  </nav>
+  <button id="calc" title="Path of Building 2"></button>
+
+  <section id="tree" class="pane">
+    <div class="tools">
+      <select id="spec" aria-label="Вариант дерева"></select>
+      <select id="version" aria-label="Версия дерева"></select>
+      <div id="ws" class="seg" role="group" aria-label="Чьи очки тратить"></div>
+      <div id="attr" class="seg" role="group" aria-label="Характеристика для новых узлов"></div>
+      <span class="space"></span>
+      <input id="find" type="search" placeholder="Поиск: крит, здоровье, название" aria-label="Поиск по дереву">
+      <span id="hits" class="muted"></span>
+      <button id="fit">Показать всё</button>
+    </div>
+    <div class="stage">
+      <canvas id="canvas"></canvas>
+      <div id="points" class="points"></div>
+      <div id="warn" class="warn" hidden></div>
+      <div id="tip" class="tip" hidden></div>
+    </div>
+  </section>
+  <section id="skills" class="pane scroll"></section>
+  <section id="items" class="pane scroll"></section>
+  <section id="plan" class="pane scroll"></section>
+  <section id="shop" class="pane scroll"></section>
+  <section id="info" class="pane scroll"></section>
+</div>
+
+<div id="item-tip" class="tip item-tip" hidden></div>
+<div id="toast" role="status" hidden></div>
+<script src="i18n.js"></script>
+<script src="model.js"></script>
+<script src="tree.js"></script>
+<script src="planner.js"></script>
+<script src="wiki.js"></script>
+<script src="tools.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
